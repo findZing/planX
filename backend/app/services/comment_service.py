@@ -1,0 +1,167 @@
+"""Domain service for polymorphic Comments on Nodes, WorkItems, and CalendarDays."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date
+from typing import List, Optional
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import NotFoundError, ValidationError
+from app.models.entities import Comment
+from app.repositories.comment_repo import CommentRepository
+from app.repositories.plan_repo import PlanRepository
+from app.repositories.project_repo import ProjectRepository
+from app.repositories.whiteboard_repo import WhiteboardRepository
+from app.schemas.comment import CommentCreate, CommentRead, CommentUpdate
+from app.services.events import event_broadcaster
+
+
+class CommentService:
+    """Business logic for listing, creating, editing, and deleting Comments."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        """Initialize CommentService with an async database session.
+
+        Args:
+            session: Active AsyncSession for database transactions.
+        """
+        self.session = session
+        self.project_repo = ProjectRepository(session)
+        self.whiteboard_repo = WhiteboardRepository(session)
+        self.plan_repo = PlanRepository(session)
+        self.comment_repo = CommentRepository(session)
+
+    async def list_comments(
+        self,
+        project_id: uuid.UUID,
+        target_type: str,
+        target_id: Optional[uuid.UUID] = None,
+        target_date: Optional[date] = None,
+    ) -> List[CommentRead]:
+        """List Markdown + Image comments for a node, work item, or calendar date.
+
+        Args:
+            project_id: Owning Project UUID.
+            target_type: Target discriminator ('whiteboard_node', 'work_item', 'calendar_day').
+            target_id: Target entity UUID (when target_type is node or work_item).
+            target_date: Target date (when target_type is calendar_day).
+
+        Returns:
+            Chronologically ordered list of CommentRead DTOs.
+        """
+        comments = await self.comment_repo.list_comments(
+            project_id, target_type, target_id, target_date
+        )
+        return [CommentRead.model_validate(c) for c in comments]
+
+    async def create_comment(
+        self,
+        project_id: uuid.UUID,
+        payload: CommentCreate,
+    ) -> CommentRead:
+        """Create a Markdown + Image comment on a WhiteboardNode, WorkItem, or CalendarDay.
+
+        Args:
+            project_id: Owning Project UUID.
+            payload: Comment creation payload.
+
+        Returns:
+            Serialized CommentRead DTO.
+
+        Raises:
+            NotFoundError: If the project or referenced target entity does not exist.
+            ValidationError: If target_date or target_id is missing for the target_type.
+
+        Side Effects:
+            Commits the new comment and broadcasts a 'comment:created' SSE event.
+        """
+        project = await self.project_repo.get_project(project_id)
+        if project is None:
+            raise NotFoundError("Project", project_id)
+
+        if payload.target_type == "calendar_day":
+            if payload.target_date is None:
+                raise ValidationError("target_date is required for calendar_day comments.")
+        elif payload.target_type == "whiteboard_node":
+            if payload.target_id is None:
+                raise ValidationError(
+                    "target_id is required for whiteboard_node comments."
+                )
+            node = await self.whiteboard_repo.get_node(payload.target_id)
+            if node is None or node.project_id != project_id:
+                raise NotFoundError("WhiteboardNode", payload.target_id)
+        elif payload.target_type == "work_item":
+            if payload.target_id is None:
+                raise ValidationError("target_id is required for work_item comments.")
+            item = await self.plan_repo.get_work_item(payload.target_id)
+            if item is None or item.project_id != project_id:
+                raise NotFoundError("WorkItem", payload.target_id)
+
+        comment = Comment(
+            project_id=project_id,
+            target_type=payload.target_type,
+            target_id=payload.target_id,
+            target_date=payload.target_date,
+            author_type=payload.author_type,
+            content=payload.content,
+        )
+        self.session.add(comment)
+        await self.session.commit()
+        await event_broadcaster.publish(
+            "comment", "created", str(project_id), str(comment.id)
+        )
+        return CommentRead.model_validate(comment)
+
+    async def update_comment(
+        self,
+        comment_id: uuid.UUID,
+        payload: CommentUpdate,
+    ) -> CommentRead:
+        """Edit an existing comment's Markdown content.
+
+        Args:
+            comment_id: Target Comment UUID.
+            payload: Updated Markdown content payload.
+
+        Returns:
+            Updated CommentRead DTO.
+
+        Raises:
+            NotFoundError: If the comment does not exist.
+
+        Side Effects:
+            Commits the edit and broadcasts a 'comment:updated' SSE event.
+        """
+        comment = await self.comment_repo.get_comment(comment_id)
+        if comment is None:
+            raise NotFoundError("Comment", comment_id)
+        comment.content = payload.content
+        await self.session.commit()
+        await event_broadcaster.publish(
+            "comment", "updated", str(comment.project_id), str(comment.id)
+        )
+        return CommentRead.model_validate(comment)
+
+    async def delete_comment(self, comment_id: uuid.UUID) -> None:
+        """Delete a comment.
+
+        Args:
+            comment_id: Target Comment UUID.
+
+        Raises:
+            NotFoundError: If the comment does not exist.
+
+        Side Effects:
+            Deletes the comment and broadcasts a 'comment:deleted' SSE event.
+        """
+        comment = await self.comment_repo.get_comment(comment_id)
+        if comment is None:
+            raise NotFoundError("Comment", comment_id)
+        project_id = comment.project_id
+        await self.session.delete(comment)
+        await self.session.commit()
+        await event_broadcaster.publish(
+            "comment", "deleted", str(project_id), str(comment_id)
+        )

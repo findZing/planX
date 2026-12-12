@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import AsyncGenerator
 
@@ -33,7 +33,11 @@ from app.services.planx_service import PlanXService
 @pytest_asyncio.fixture
 async def db_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncSession, None]:
     """Provide an isolated in-memory SQLite async database session for each test."""
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("MAX_UPLOAD_SIZE_MB", "10")
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000")
+    monkeypatch.setenv("LOG_LEVEL", "INFO")
     get_settings.cache_clear()
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
@@ -162,59 +166,64 @@ async def test_kanban_column_locks_migration_and_node_status_sync(db_session: As
 async def test_daily_recurring_task_stop_rules_and_logs(db_session: AsyncSession) -> None:
     """Verify daily task recurrence, per-day completion logs, Pause stop rule, and Project Completed stop rule."""
     service = PlanXService(db_session)
+    today = date.today()
+    day1 = today - timedelta(days=2)
+    day2 = today - timedelta(days=1)
+    future_end = today + timedelta(days=7)
+
     project = await service.create_project(
         ProjectCreate(
             name="Daily Habit Project",
-            start_date=date(2026, 12, 1),
-            end_date=date(2026, 12, 31),
+            start_date=day1,
+            end_date=today + timedelta(days=20),
         )
     )
     node = await service.create_node(
         project.id,
         WhiteboardNodeCreate(
             title="Daily Ops",
-            start_date=date(2026, 12, 1),
-            end_date=date(2026, 12, 10),
+            start_date=day1,
+            end_date=future_end,
         ),
     )
     daily_task = await service.create_work_item(
         node.id,
         WorkItemCreate(
             title="Daily Standup",
-            start_date=date(2026, 12, 1),
+            start_date=day1,
             is_recurring_daily=True,
         ),
     )
 
-    # Log Dec 1 and Dec 2 completed
+    # Log day1 and day2 completed
     await service.toggle_daily_log(
-        daily_task.id, DailyLogToggleRequest(log_date=date(2026, 12, 1), is_completed=True)
+        daily_task.id, DailyLogToggleRequest(log_date=day1, is_completed=True)
     )
     await service.toggle_daily_log(
-        daily_task.id, DailyLogToggleRequest(log_date=date(2026, 12, 2), is_completed=True)
+        daily_task.id, DailyLogToggleRequest(log_date=day2, is_completed=True)
     )
 
-    cal_active = await service.get_calendar(project.id, date(2026, 12, 1), date(2026, 12, 10))
+    cal_active = await service.get_calendar(project.id, day1, future_end)
     assert len(cal_active.daily_occurrences) == 10
-    dec1 = next(o for o in cal_active.daily_occurrences if o.occurrence_date == date(2026, 12, 1))
-    dec3 = next(o for o in cal_active.daily_occurrences if o.occurrence_date == date(2026, 12, 3))
-    assert dec1.is_completed_for_date is True
-    assert dec3.is_completed_for_date is False
+    d1_occ = next(o for o in cal_active.daily_occurrences if o.occurrence_date == day1)
+    today_occ = next(o for o in cal_active.daily_occurrences if o.occurrence_date == today)
+    assert d1_occ.is_completed_for_date is True
+    assert today_occ.is_completed_for_date is False
 
-    # Pause task -> no future occurrences after today (2026-12-03), historical logs preserved
+    # Pause task -> no future occurrences after today, historical logs preserved
     await service.update_work_item(daily_task.id, WorkItemUpdate(recurrence_status="paused"))
-    cal_paused = await service.get_calendar(project.id, date(2026, 12, 1), date(2026, 12, 10))
+    cal_paused = await service.get_calendar(project.id, day1, future_end)
     occ_dates_paused = [o.occurrence_date for o in cal_paused.daily_occurrences]
-    assert date(2026, 12, 1) in occ_dates_paused
-    assert date(2026, 12, 2) in occ_dates_paused
-    assert date(2026, 12, 10) not in occ_dates_paused
+    assert day1 in occ_dates_paused
+    assert day2 in occ_dates_paused
+    assert future_end not in occ_dates_paused
 
     # Resume task then mark Project completed -> stops future occurrences too
     await service.update_work_item(daily_task.id, WorkItemUpdate(recurrence_status="active"))
     await service.update_project(project.id, ProjectUpdate(status="completed"))
-    cal_done = await service.get_calendar(project.id, date(2026, 12, 1), date(2026, 12, 10))
+    cal_done = await service.get_calendar(project.id, day1, future_end)
     occ_dates_done = [o.occurrence_date for o in cal_done.daily_occurrences]
-    assert date(2026, 12, 10) not in occ_dates_done
+    assert future_end not in occ_dates_done
 
 
 @pytest.mark.asyncio

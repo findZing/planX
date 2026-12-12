@@ -1,8 +1,9 @@
-"""Async SQLAlchemy engine, declarative Base, and session factory."""
+"""Async SQLAlchemy engine, declarative Base, and lazy session factory."""
 
 from collections.abc import AsyncGenerator
+from functools import lru_cache
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import get_settings
@@ -12,20 +13,43 @@ class Base(DeclarativeBase):
     """Base class for all SQLAlchemy ORM models in planX."""
 
 
-_settings = get_settings()
+@lru_cache(maxsize=1)
+def get_engine() -> AsyncEngine:
+    """Create and cache the async SQLAlchemy engine using runtime Settings.
 
-engine = create_async_engine(
-    _settings.database_url,
-    echo=False,
-    pool_pre_ping=True,
-)
+    Returns:
+        Configured AsyncEngine instance.
+    """
+    settings = get_settings()
+    return create_async_engine(
+        settings.database_url,
+        echo=False,
+        pool_pre_ping=True,
+    )
 
-AsyncSessionLocal = async_sessionmaker(
-    bind=engine,
-    class_=AsyncSession,
-    expire_on_commit=False,
-    autoflush=False,
-)
+
+@lru_cache(maxsize=1)
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """Create and cache the async session maker bound to the runtime engine.
+
+    Returns:
+        Configured async_sessionmaker factory.
+    """
+    return async_sessionmaker(
+        bind=get_engine(),
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+
+
+def AsyncSessionLocal() -> AsyncSession:
+    """Instantiate a new AsyncSession from the runtime session factory.
+
+    Returns:
+        New AsyncSession context manager.
+    """
+    return get_session_factory()()
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:

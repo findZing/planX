@@ -1,4 +1,4 @@
-"""Application configuration loaded from environment variables."""
+"""Application configuration strictly loaded from environment variables (.env)."""
 
 from functools import lru_cache
 from pathlib import Path
@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Typed runtime configuration for the planX backend.
+    """Typed runtime configuration for the planX backend with no hardcoded defaults.
 
     Attributes:
         database_url: Async SQLAlchemy connection string (PostgreSQL or SQLite).
@@ -18,14 +18,14 @@ class Settings(BaseSettings):
         log_level: Application log verbosity level.
     """
 
-    database_url: str = "postgresql+asyncpg://planx:planx_dev_password@localhost:5432/planx"
-    upload_dir: str = "/data/uploads"
-    max_upload_size_mb: int = 10
-    cors_origins: str = "http://localhost:3000"
-    log_level: str = "INFO"
+    database_url: str
+    upload_dir: str
+    max_upload_size_mb: int
+    cors_origins: str
+    log_level: str
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -60,9 +60,9 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Return cached Settings instance.
+    """Return cached Settings instance validated strictly from environment variables.
 
     Returns:
         Singleton Settings configuration object.
     """
-    return Settings()
+    return Settings()  # type: ignore[call-arg]

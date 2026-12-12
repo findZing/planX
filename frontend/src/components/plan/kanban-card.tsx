@@ -3,7 +3,7 @@
 import React from "react";
 import { useDraggable } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
-import { Calendar, MessageSquare, Pause, RefreshCw } from "lucide-react";
+import { Bot, Calendar, MessageSquare, Pause, RefreshCw, User } from "lucide-react";
 import type { WorkItem } from "@/types/planx";
 
 interface KanbanCardProps {
@@ -98,7 +98,20 @@ export function KanbanCard({ item, selected, onSelect }: KanbanCardProps) {
       )}
 
       <div className="flex items-center justify-between text-[10px] text-zinc-500 pt-0.5">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {item.assignee && (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium max-w-[110px] truncate"
+              title={`Assigned to ${item.assignee.display_name} (@${item.assignee.username})`}
+            >
+              {item.assignee.actor_type === "agent" ? (
+                <Bot className="w-2.5 h-2.5 shrink-0" />
+              ) : (
+                <User className="w-2.5 h-2.5 shrink-0" />
+              )}
+              <span className="truncate">{item.assignee.display_name}</span>
+            </span>
+          )}
           {item.comment_count > 0 && (
             <span className="flex items-center gap-0.5 text-zinc-700 dark:text-zinc-300 font-medium">
               <MessageSquare className="w-3 h-3" />

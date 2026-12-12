@@ -8,6 +8,7 @@ import {
   Kanban,
   PanelLeftClose,
   PanelLeftOpen,
+  Users,
 } from "lucide-react";
 import { useT } from "@/hooks/use-t";
 import { formatDateRange } from "@/lib/date-utils";
@@ -22,6 +23,7 @@ interface ProjectSidebarProps {
   onToggleOpen: () => void;
   onSelectView: (nextView: WorkspaceView) => void;
   onToggleProjectComplete: () => void;
+  onOpenMembers: () => void;
 }
 
 /**
@@ -36,6 +38,7 @@ export function ProjectSidebar({
   onToggleOpen,
   onSelectView,
   onToggleProjectComplete,
+  onOpenMembers,
 }: ProjectSidebarProps) {
   const t = useT();
 
@@ -113,7 +116,27 @@ export function ProjectSidebar({
         </nav>
       </div>
 
-      <div className="flex flex-col gap-2.5">
+        <div className="flex flex-col gap-2.5">
+        <button
+          type="button"
+          onClick={onOpenMembers}
+          className="h-8 px-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 text-xs font-semibold text-zinc-900 dark:text-zinc-100 flex items-center justify-between"
+        >
+          <span className="flex items-center gap-1.5">
+            <Users className="w-3.5 h-3.5" />
+            <span>{t("members")}</span>
+          </span>
+          <span className="text-[11px] font-bold px-1.5 py-0.2 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+            {project.member_count || 1}
+          </span>
+        </button>
+
+        {project.current_user_role === "viewer" && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500 text-center font-medium">
+            {t("viewOnly")}
+          </div>
+        )}
+
         <div className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-2">
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-semibold text-zinc-900 dark:text-zinc-100">
@@ -137,20 +160,22 @@ export function ProjectSidebar({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleProjectComplete}
-          className={`h-8 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border ${
-            project.status === "completed"
-              ? "bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
-              : "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400"
-          }`}
-        >
-          <CheckCircle2 className="w-3.5 h-3.5" />
-          <span>
-            {project.status === "completed" ? t("reopenProject") : t("completeProject")}
-          </span>
-        </button>
+        {project.current_user_role !== "viewer" && (
+          <button
+            type="button"
+            onClick={onToggleProjectComplete}
+            className={`h-8 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border ${
+              project.status === "completed"
+                ? "bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                : "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400"
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>
+              {project.status === "completed" ? t("reopenProject") : t("completeProject")}
+            </span>
+          </button>
+        )}
       </div>
     </aside>
   );

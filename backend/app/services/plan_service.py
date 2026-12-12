@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_context import AuthContext
 from app.core.exceptions import ConflictError, NotFoundError
 from app.models.entities import WhiteboardNode
 from app.repositories.comment_repo import CommentRepository
@@ -13,6 +15,7 @@ from app.repositories.plan_repo import PlanRepository
 from app.repositories.project_repo import ProjectRepository
 from app.repositories.whiteboard_repo import WhiteboardRepository
 from app.schemas.plan import NodePlanRead, PlanCompletionResult
+from app.services.authorization_service import AuthorizationService
 from app.services.events import event_broadcaster
 from app.services.serializers import to_column_read, to_node_read, to_project_read
 
@@ -20,13 +23,20 @@ from app.services.serializers import to_column_read, to_node_read, to_project_re
 class PlanService:
     """Orchestrates Node Plan reads, completion toggles, and WhiteboardNode status sync."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize PlanService with an async database session.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize PlanService with an async database session and actor context.
 
         Args:
             session: Active AsyncSession for database transactions.
+            actor: Authenticated AuthContext enforcing project RBAC.
         """
         self.session = session
+        self.actor = actor
+        self.authz = AuthorizationService(session, actor)
         self.project_repo = ProjectRepository(session)
         self.whiteboard_repo = WhiteboardRepository(session)
         self.plan_repo = PlanRepository(session)
@@ -62,9 +72,11 @@ class PlanService:
         Raises:
             NotFoundError: If the node or its owning project does not exist.
         """
+        actor = self.authz.require_actor()
         node = await self.whiteboard_repo.get_node(node_id, with_plan=True)
         if node is None:
             raise NotFoundError("WhiteboardNode", node_id)
+        await self.authz.require_read(node.project_id)
 
         project = await self.project_repo.get_project(node.project_id, with_children=True)
         if project is None:
@@ -85,7 +97,7 @@ class PlanService:
         ]
 
         return NodePlanRead(
-            project=to_project_read(project),
+            project=to_project_read(project, current_user_id=actor.user_id),
             node=to_node_read(node, node_comment_counts.get(node.id, 0)),
             all_nodes=[
                 to_node_read(n, node_comment_counts.get(n.id, 0)) for n in all_nodes
@@ -119,6 +131,7 @@ class PlanService:
         node = await self.whiteboard_repo.get_node(node_id)
         if node is None:
             raise NotFoundError("WhiteboardNode", node_id)
+        await self.authz.require_write(node.project_id)
 
         incomplete_count = await self.plan_repo.count_incomplete_work_items(node_id)
         if is_completed and incomplete_count > 0 and not force:

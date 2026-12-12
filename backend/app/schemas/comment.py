@@ -8,6 +8,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from app.schemas.auth import UserSummaryRead
 from app.schemas.common import CommentAuthorType, CommentTargetType, ORMModel
 
 
@@ -36,6 +37,8 @@ class CommentRead(ORMModel):
     target_id: Optional[uuid.UUID]
     target_date: Optional[date]
     author_type: CommentAuthorType
+    author_id: Optional[uuid.UUID] = None
+    author: Optional[UserSummaryRead] = None
     content: str
     created_at: datetime
     updated_at: datetime

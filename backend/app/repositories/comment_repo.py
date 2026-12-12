@@ -8,6 +8,7 @@ from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.entities import Comment
 
@@ -41,9 +42,13 @@ class CommentRepository:
         Returns:
             Chronologically ordered list of Comment instances.
         """
-        stmt = select(Comment).where(
-            Comment.project_id == project_id,
-            Comment.target_type == target_type,
+        stmt = (
+            select(Comment)
+            .where(
+                Comment.project_id == project_id,
+                Comment.target_type == target_type,
+            )
+            .options(selectinload(Comment.author))
         )
         if target_type == "calendar_day":
             stmt = stmt.where(Comment.target_date == target_date)
@@ -63,7 +68,9 @@ class CommentRepository:
             Comment instance or None if not found.
         """
         result = await self.session.execute(
-            select(Comment).where(Comment.id == comment_id)
+            select(Comment)
+            .where(Comment.id == comment_id)
+            .options(selectinload(Comment.author))
         )
         return result.scalar_one_or_none()
 

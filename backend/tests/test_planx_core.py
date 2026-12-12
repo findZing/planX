@@ -10,6 +10,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core.auth_context import AuthContext
 from app.core.config import get_settings
 from app.core.exceptions import ConflictError, TimelineViolationError, ValidationError
 from app.db.session import Base
@@ -39,6 +40,8 @@ async def db_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncGe
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000")
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "localhost:*,127.0.0.1:*")
     monkeypatch.setenv("LOG_LEVEL", "INFO")
+    monkeypatch.setenv("AUTH_SECRET_KEY", "test-secret-key-at-least-32-chars-long-001")
+    monkeypatch.setenv("FRONTEND_URL", "http://localhost:3000")
     get_settings.cache_clear()
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
@@ -53,10 +56,31 @@ async def db_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncGe
     get_settings.cache_clear()
 
 
+async def _make_test_service(db_session: AsyncSession) -> PlanXService:
+    """Create a test owner User and return a user-scoped PlanXService."""
+    user = User(
+        username="test_owner",
+        display_name="Test Owner",
+        email="owner@example.com",
+        actor_type="human",
+        is_active=True,
+    )
+    db_session.add(user)
+    await db_session.flush()
+    actor = AuthContext(
+        user_id=user.id,
+        username=user.username,
+        display_name=user.display_name,
+        actor_type="human",
+        source="web",
+    )
+    return PlanXService(db_session, actor=actor)
+
+
 @pytest.mark.asyncio
 async def test_strict_hierarchical_timeline_and_shrink_protection(db_session: AsyncSession) -> None:
     """Verify Project -> Node -> WorkItem strict date bounds and shrink protection."""
-    service = PlanXService(db_session)
+    service = await _make_test_service(db_session)
 
     project = await service.create_project(
         ProjectCreate(
@@ -115,7 +139,7 @@ async def test_strict_hierarchical_timeline_and_shrink_protection(db_session: As
 @pytest.mark.asyncio
 async def test_kanban_column_locks_migration_and_node_status_sync(db_session: AsyncSession) -> None:
     """Verify Backlog/Done locks, task migration on custom column delete, and Node status sync."""
-    service = PlanXService(db_session)
+    service = await _make_test_service(db_session)
     project = await service.create_project(ProjectCreate(name="Kanban Test"))
     node = await service.create_node(project.id, WhiteboardNodeCreate(title="Phase 1"))
 
@@ -166,7 +190,7 @@ async def test_kanban_column_locks_migration_and_node_status_sync(db_session: As
 @pytest.mark.asyncio
 async def test_daily_recurring_task_stop_rules_and_logs(db_session: AsyncSession) -> None:
     """Verify daily task recurrence, per-day completion logs, Pause stop rule, and Project Completed stop rule."""
-    service = PlanXService(db_session)
+    service = await _make_test_service(db_session)
     today = date.today()
     day1 = today - timedelta(days=2)
     day2 = today - timedelta(days=1)
@@ -230,7 +254,7 @@ async def test_daily_recurring_task_stop_rules_and_logs(db_session: AsyncSession
 @pytest.mark.asyncio
 async def test_comments_media_upload_and_dag_auto_layout(db_session: AsyncSession) -> None:
     """Verify comments across Node/WorkItem/CalendarDay, image upload, and DAG auto-layout."""
-    service = PlanXService(db_session)
+    service = await _make_test_service(db_session)
     project = await service.create_project(ProjectCreate(name="Collab & Media"))
     n1 = await service.create_node(project.id, WhiteboardNodeCreate(title="Start"))
     n2 = await service.create_node(project.id, WhiteboardNodeCreate(title="Finish"))
@@ -279,7 +303,7 @@ async def test_comments_media_upload_and_dag_auto_layout(db_session: AsyncSessio
 @pytest.mark.asyncio
 async def test_phase2_user_agent_database_foundation(db_session: AsyncSession) -> None:
     """Verify User (human & ai_agent), ProjectMember, CommentMention, Notification, and assignee FK."""
-    service = PlanXService(db_session)
+    service = await _make_test_service(db_session)
     project = await service.create_project(ProjectCreate(name="Phase 2 Prep"))
     node = await service.create_node(project.id, WhiteboardNodeCreate(title="Collab Stage"))
     task = await service.create_work_item(node.id, WorkItemCreate(title="Assigned Task"))

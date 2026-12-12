@@ -16,6 +16,8 @@ from app.services.layout import compute_dag_layout
 from app.services.timeline import resolve_date_update
 
 EXPECTED_MCP_TOOLS = {
+    "whoami",
+    "list_project_members",
     "list_projects",
     "get_project_roadmap",
     "create_project",
@@ -95,21 +97,48 @@ def test_mcp_parsing_validation_errors() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_server_registers_all_27_tools() -> None:
-    """Ensure refactoring MCP tool modules preserved every registered tool name."""
+async def test_mcp_server_registers_all_29_tools() -> None:
+    """Ensure MCP tool modules register all 27 legacy tools plus whoami and list_project_members."""
     tools = await mcp_server.list_tools()
     registered = {tool.name for tool in tools}
     assert registered == EXPECTED_MCP_TOOLS
 
 
-def test_api_router_registers_all_40_endpoints() -> None:
-    """Ensure splitting routers into domain modules preserved all 40 REST endpoints."""
+def test_api_router_registers_all_core_and_auth_endpoints() -> None:
+    """Ensure all 40 core endpoints plus Auth, Google OAuth, Agents, Members, and MCP Token endpoints exist."""
     schema = app.openapi()
-    route_keys = [
+    route_keys = {
         (method.upper(), path)
         for path, operations in schema["paths"].items()
         if path.startswith("/api/v1/")
         for method in operations.keys()
         if method.lower() not in {"head", "options", "parameters"}
-    ]
-    assert len(route_keys) == 40
+    }
+    required_new = {
+        ("GET", "/api/v1/auth/status"),
+        ("POST", "/api/v1/auth/register"),
+        ("POST", "/api/v1/auth/login"),
+        ("POST", "/api/v1/auth/refresh"),
+        ("POST", "/api/v1/auth/logout"),
+        ("GET", "/api/v1/auth/me"),
+        ("PATCH", "/api/v1/auth/me"),
+        ("POST", "/api/v1/auth/change-password"),
+        ("POST", "/api/v1/auth/set-password"),
+        ("GET", "/api/v1/auth/google/login"),
+        ("GET", "/api/v1/auth/google/callback"),
+        ("DELETE", "/api/v1/auth/oauth/google"),
+        ("GET", "/api/v1/users/search"),
+        ("GET", "/api/v1/agents"),
+        ("POST", "/api/v1/agents"),
+        ("PATCH", "/api/v1/agents/{bot_id}"),
+        ("DELETE", "/api/v1/agents/{bot_id}"),
+        ("GET", "/api/v1/projects/{project_id}/members"),
+        ("POST", "/api/v1/projects/{project_id}/members"),
+        ("PATCH", "/api/v1/projects/{project_id}/members/{user_id}"),
+        ("DELETE", "/api/v1/projects/{project_id}/members/{user_id}"),
+        ("GET", "/api/v1/mcp-tokens"),
+        ("POST", "/api/v1/mcp-tokens"),
+        ("DELETE", "/api/v1/mcp-tokens/{token_id}"),
+    }
+    assert required_new.issubset(route_keys)
+    assert len(route_keys) == 64

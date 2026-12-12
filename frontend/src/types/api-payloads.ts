@@ -4,11 +4,70 @@
 
 import type {
   CommentTargetType,
+  McpScope,
   NodeShape,
+  ProjectRole,
   ProjectStatus,
   RecurrenceStatus,
   WorkItemPriority,
 } from "@/types/planx";
+
+export interface RegisterPayload {
+  username: string;
+  display_name: string;
+  email?: string | null;
+  password: string;
+}
+
+export interface LoginPayload {
+  identifier: string;
+  password: string;
+}
+
+export interface UpdateProfilePayload {
+  display_name?: string;
+  email?: string | null;
+  avatar_url?: string | null;
+}
+
+export interface ChangePasswordPayload {
+  current_password: string;
+  new_password: string;
+}
+
+export interface SetPasswordPayload {
+  new_password: string;
+}
+
+export interface CreateAgentBotPayload {
+  username: string;
+  display_name: string;
+  avatar_url?: string | null;
+}
+
+export interface UpdateAgentBotPayload {
+  display_name?: string;
+  avatar_url?: string | null;
+  is_active?: boolean;
+}
+
+export interface AddProjectMemberPayload {
+  user_id?: string;
+  identifier?: string;
+  role: ProjectRole;
+}
+
+export interface UpdateProjectMemberPayload {
+  role: ProjectRole;
+}
+
+export interface CreateMcpTokenPayload {
+  name: string;
+  actor_user_id?: string | null;
+  scopes: McpScope[];
+  project_ids?: string[] | null;
+  expires_in_days?: number | null;
+}
 
 export interface ListProjectsParams {
   starred_only?: boolean;
@@ -106,6 +165,7 @@ export interface CreateWorkItemPayload {
   start_date?: string | null;
   due_date?: string | null;
   is_recurring_daily?: boolean;
+  assignee_id?: string | null;
 }
 
 export interface UpdateWorkItemPayload {
@@ -120,6 +180,8 @@ export interface UpdateWorkItemPayload {
   clear_due_date?: boolean;
   is_recurring_daily?: boolean;
   recurrence_status?: RecurrenceStatus;
+  assignee_id?: string | null;
+  clear_assignee?: boolean;
 }
 
 export interface MoveWorkItemPayload {

@@ -1,5 +1,5 @@
 /**
- * Shared HTTP transport, URL resolution, and structured error parsing for planX API modules.
+ * Shared HTTP transport with HttpOnly cookie credentials, automatic 401 refresh, and structured error parsing.
  */
 
 export class ApiError extends Error {
@@ -28,6 +28,8 @@ export class ApiError extends Error {
     this.details = details;
   }
 }
+
+let pendingRefresh: Promise<boolean> | null = null;
 
 /**
  * Resolve the backend base URL from public env var.
@@ -86,20 +88,62 @@ export async function parseErrorResponse(
 }
 
 /**
- * Execute a JSON HTTP request against the planX FastAPI backend.
+ * Attempt a single deduplicated session refresh using the HttpOnly refresh cookie.
+ *
+ * @returns True if refresh succeeded and cookies were rotated.
+ */
+async function tryRefreshSession(): Promise<boolean> {
+  if (!pendingRefresh) {
+    pendingRefresh = fetch(`${getApiBaseUrl()}/api/v1/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+    })
+      .then((res) => res.ok)
+      .catch((err: unknown) => {
+        console.warn("Session refresh request failed:", err);
+        return false;
+      })
+      .finally(() => {
+        pendingRefresh = null;
+      });
+  }
+  return pendingRefresh;
+}
+
+const SKIP_REFRESH_PATHS = new Set([
+  "/api/v1/auth/login",
+  "/api/v1/auth/register",
+  "/api/v1/auth/refresh",
+  "/api/v1/auth/logout",
+  "/api/v1/auth/status",
+]);
+
+/**
+ * Execute a JSON HTTP request against the planX FastAPI backend with credentials included.
  *
  * @param path API path starting with '/api/v1/...'.
  * @param init Optional Fetch RequestInit overrides.
  * @returns Parsed JSON payload typed as T (or undefined for 204 responses).
  */
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers || {}),
-    },
-  });
+  const execute = () =>
+    fetch(`${getApiBaseUrl()}${path}`, {
+      ...init,
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers || {}),
+      },
+    });
+
+  let res = await execute();
+
+  if (res.status === 401 && !SKIP_REFRESH_PATHS.has(path)) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      res = await execute();
+    }
+  }
 
   if (!res.ok) {
     throw await parseErrorResponse(res);

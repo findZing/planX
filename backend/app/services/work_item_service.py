@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_context import AuthContext
 from app.core.exceptions import NotFoundError, ValidationError
 from app.models.entities import Subtask, WorkItem, WorkItemDailyLog, utc_now
 from app.repositories.comment_repo import CommentRepository
+from app.repositories.member_repo import MemberRepository
 from app.repositories.plan_repo import PlanRepository
 from app.repositories.whiteboard_repo import WhiteboardRepository
 from app.schemas.plan import (
@@ -21,6 +24,7 @@ from app.schemas.plan import (
     WorkItemRead,
     WorkItemUpdate,
 )
+from app.services.authorization_service import AuthorizationService
 from app.services.events import event_broadcaster
 from app.services.plan_service import PlanService
 from app.services.serializers import to_work_item_read
@@ -33,17 +37,38 @@ from app.services.timeline import (
 class WorkItemService:
     """Business logic for WorkItems, checklist Subtasks, and Daily Recurring logs."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize WorkItemService with an async database session.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize WorkItemService with an async database session and actor context.
 
         Args:
             session: Active AsyncSession for database transactions.
+            actor: Authenticated AuthContext enforcing project RBAC.
         """
         self.session = session
+        self.actor = actor
+        self.authz = AuthorizationService(session, actor)
         self.whiteboard_repo = WhiteboardRepository(session)
         self.plan_repo = PlanRepository(session)
         self.comment_repo = CommentRepository(session)
-        self.plan_service = PlanService(session)
+        self.member_repo = MemberRepository(session)
+        self.plan_service = PlanService(session, actor)
+
+    async def _validate_assignee(
+        self,
+        project_id: uuid.UUID,
+        assignee_id: Optional[uuid.UUID],
+    ) -> Optional[uuid.UUID]:
+        """Verify that a non-null assignee_id belongs to the target Project's members."""
+        if assignee_id is None:
+            return None
+        membership = await self.member_repo.get_membership(project_id, assignee_id)
+        if membership is None:
+            raise ValidationError("Assignee must be an active member of this project.")
+        return assignee_id
 
     async def create_work_item(
         self,
@@ -67,9 +92,15 @@ class WorkItemService:
         Side Effects:
             Inserts the WorkItem + optional subtasks, updates node status, and publishes SSE.
         """
+        actor = self.authz.require_actor()
         node = await self.whiteboard_repo.get_node(node_id, with_plan=False)
         if node is None:
             raise NotFoundError("WhiteboardNode", node_id)
+        await self.authz.require_write(node.project_id)
+
+        validated_assignee_id = await self._validate_assignee(
+            node.project_id, payload.assignee_id
+        )
 
         validate_work_item_within_bounds(
             node.project, node, payload.start_date, payload.due_date
@@ -91,6 +122,8 @@ class WorkItemService:
             project_id=node.project_id,
             node_id=node_id,
             column_id=target_col.id,
+            assignee_id=validated_assignee_id,
+            created_by_id=actor.user_id,
             title=payload.title.strip(),
             description=payload.description,
             priority=payload.priority,
@@ -150,6 +183,7 @@ class WorkItemService:
         item = await self.plan_repo.get_work_item(work_item_id)
         if item is None:
             raise NotFoundError("WorkItem", work_item_id)
+        await self.authz.require_write(item.project_id)
 
         new_start = resolve_date_update(
             item.start_date, payload.start_date, payload.clear_start_date
@@ -171,6 +205,12 @@ class WorkItemService:
             item.priority = payload.priority
         if payload.labels is not None:
             item.labels = list(payload.labels)
+        if payload.clear_assignee:
+            item.assignee_id = None
+        elif payload.assignee_id is not None:
+            item.assignee_id = await self._validate_assignee(
+                item.project_id, payload.assignee_id
+            )
 
         if payload.column_id is not None and payload.column_id != item.column_id:
             target_col = await self.plan_repo.get_column(payload.column_id)
@@ -232,6 +272,7 @@ class WorkItemService:
         item = await self.plan_repo.get_work_item(work_item_id)
         if item is None:
             raise NotFoundError("WorkItem", work_item_id)
+        await self.authz.require_write(item.project_id)
 
         target_col = await self.plan_repo.get_column(payload.target_column_id)
         if target_col is None or target_col.node_id != item.node_id:
@@ -290,6 +331,7 @@ class WorkItemService:
         item = await self.plan_repo.get_work_item(work_item_id)
         if item is None:
             raise NotFoundError("WorkItem", work_item_id)
+        await self.authz.require_write(item.project_id)
         node = item.node
         project_id = item.project_id
         await self.session.delete(item)
@@ -325,6 +367,7 @@ class WorkItemService:
         item = await self.plan_repo.get_work_item(work_item_id)
         if item is None:
             raise NotFoundError("WorkItem", work_item_id)
+        await self.authz.require_write(item.project_id)
         if not item.is_recurring_daily:
             raise ValidationError(
                 "Daily logs are only supported for Daily Recurring WorkItems."
@@ -381,6 +424,7 @@ class WorkItemService:
         item = await self.plan_repo.get_work_item(work_item_id)
         if item is None:
             raise NotFoundError("WorkItem", work_item_id)
+        await self.authz.require_write(item.project_id)
         subtask = Subtask(
             work_item_id=work_item_id,
             title=payload.title.strip(),
@@ -417,6 +461,7 @@ class WorkItemService:
         subtask = await self.plan_repo.get_subtask(subtask_id)
         if subtask is None:
             raise NotFoundError("Subtask", subtask_id)
+        await self.authz.require_write(subtask.work_item.project_id)
         if payload.title is not None:
             subtask.title = payload.title.strip()
         if payload.is_completed is not None:
@@ -447,6 +492,7 @@ class WorkItemService:
         subtask = await self.plan_repo.get_subtask(subtask_id)
         if subtask is None:
             raise NotFoundError("Subtask", subtask_id)
+        await self.authz.require_write(subtask.work_item.project_id)
         project_id = subtask.work_item.project_id
         work_item_id = subtask.work_item_id
         await self.session.delete(subtask)

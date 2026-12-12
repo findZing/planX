@@ -8,7 +8,7 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
-from app.schemas.common import ORMModel, ProjectStatus
+from app.schemas.common import ORMModel, ProjectRole, ProjectStatus
 
 
 class MiniNodePreview(BaseModel):
@@ -78,3 +78,5 @@ class ProjectRead(ORMModel):
     completed_tasks: int = 0
     preview_nodes: List[MiniNodePreview] = Field(default_factory=list)
     preview_edges: List[MiniEdgePreview] = Field(default_factory=list)
+    current_user_role: Optional[ProjectRole] = None
+    member_count: int = 0

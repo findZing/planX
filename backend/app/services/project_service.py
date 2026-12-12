@@ -1,4 +1,4 @@
-"""Domain service for Project CRUD, filtering, and lifecycle updates."""
+"""Domain service for Project CRUD, membership scoping, filtering, and lifecycle updates."""
 
 from __future__ import annotations
 
@@ -7,10 +7,13 @@ from typing import List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundError
-from app.models.entities import Project, utc_now
+from app.core.auth_context import AuthContext
+from app.core.exceptions import ForbiddenError, NotFoundError
+from app.models.entities import Project, ProjectMember, utc_now
+from app.repositories.member_repo import MemberRepository
 from app.repositories.project_repo import ProjectRepository
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
+from app.services.authorization_service import AuthorizationService
 from app.services.events import event_broadcaster
 from app.services.serializers import to_project_read
 from app.services.timeline import (
@@ -21,16 +24,24 @@ from app.services.timeline import (
 
 
 class ProjectService:
-    """Business logic for managing planX Projects."""
+    """Business logic for managing planX Projects with per-user RBAC scoping."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize ProjectService with an async database session.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize ProjectService with an async database session and optional actor.
 
         Args:
             session: Active AsyncSession for database transactions.
+            actor: Authenticated AuthContext enforcing RBAC and token scopes.
         """
         self.session = session
+        self.actor = actor
+        self.authz = AuthorizationService(session, actor)
         self.repo = ProjectRepository(session)
+        self.member_repo = MemberRepository(session)
 
     async def list_projects(
         self,
@@ -40,7 +51,7 @@ class ProjectService:
         search: Optional[str] = None,
         sort_by: str = "last_opened",
     ) -> List[ProjectRead]:
-        """List projects matching optional filter and sort parameters.
+        """List projects accessible to the authenticated actor matching filter/sort parameters.
 
         Args:
             include_archived: Include archived projects when listing all.
@@ -50,19 +61,23 @@ class ProjectService:
             sort_by: Sort mode ('last_opened', 'updated', 'name').
 
         Returns:
-            Serialized list of ProjectRead summaries.
+            Serialized list of ProjectRead summaries scoped to actor membership.
         """
+        actor = self.authz.require_actor()
+        self.authz.require_scope("mcp:read")
         projects = await self.repo.list_projects(
             include_archived=include_archived,
             starred_only=starred_only,
             archived_only=archived_only,
             search=search,
             sort_by=sort_by,
+            user_id=actor.user_id,
+            allowed_project_ids=actor.allowed_project_ids,
         )
-        return [to_project_read(p) for p in projects]
+        return [to_project_read(p, current_user_id=actor.user_id) for p in projects]
 
     async def create_project(self, payload: ProjectCreate) -> ProjectRead:
-        """Create a new Project after validating its date order.
+        """Create a new Project and register the creator (and token owner if agent) as owner.
 
         Args:
             payload: Project creation schema.
@@ -71,9 +86,12 @@ class ProjectService:
             Serialized ProjectRead DTO.
 
         Side Effects:
-            Commits a new Project row and broadcasts a 'project:created' SSE event.
+            Commits Project + ProjectMember rows and notifies authorized SSE clients.
         """
+        actor = self.authz.require_actor()
+        self.authz.require_can_create_project()
         validate_date_order(payload.start_date, payload.end_date, "Project")
+
         project = Project(
             name=payload.name.strip(),
             description=payload.description,
@@ -81,17 +99,58 @@ class ProjectService:
             end_date=payload.end_date,
         )
         self.session.add(project)
+        await self.session.flush()
+
+        # If created by a dedicated agent bot, attach its human owner as 'owner' and the bot as 'agent'.
+        if (
+            actor.actor_type == "agent"
+            and actor.token_owner_user_id is not None
+            and actor.token_owner_user_id != actor.user_id
+        ):
+            self.session.add(
+                ProjectMember(
+                    project_id=project.id,
+                    user_id=actor.token_owner_user_id,
+                    role="owner",
+                )
+            )
+            self.session.add(
+                ProjectMember(
+                    project_id=project.id,
+                    user_id=actor.user_id,
+                    role="agent",
+                )
+            )
+            event_broadcaster.grant_project_access(actor.token_owner_user_id, str(project.id))
+            recipients = {actor.token_owner_user_id, actor.user_id}
+        else:
+            self.session.add(
+                ProjectMember(
+                    project_id=project.id,
+                    user_id=actor.user_id,
+                    role="owner",
+                )
+            )
+            recipients = {actor.user_id}
+
+        event_broadcaster.grant_project_access(actor.user_id, str(project.id))
         await self.session.commit()
         loaded = await self.repo.get_project(project.id, with_children=True)
-        await event_broadcaster.publish("project", "created", str(project.id), str(project.id))
-        return to_project_read(loaded or project)
+        await event_broadcaster.publish(
+            "project",
+            "created",
+            str(project.id),
+            str(project.id),
+            recipient_user_ids=recipients,
+        )
+        return to_project_read(loaded or project, current_user_id=actor.user_id)
 
     async def get_project(
         self,
         project_id: uuid.UUID,
         touch_opened: bool = False,
     ) -> ProjectRead:
-        """Retrieve a single Project and optionally refresh last_opened_at.
+        """Retrieve a single Project after verifying membership read access.
 
         Args:
             project_id: Target Project UUID.
@@ -102,21 +161,25 @@ class ProjectService:
 
         Raises:
             NotFoundError: If the project does not exist.
+            ForbiddenError: If the actor lacks read access to the project.
         """
+        actor = self.authz.require_actor()
         project = await self.repo.get_project(project_id, with_children=True)
         if project is None:
             raise NotFoundError("Project", project_id)
+        await self.authz.require_read(project_id)
+
         if touch_opened:
             project.last_opened_at = utc_now()
             await self.session.commit()
-        return to_project_read(project)
+        return to_project_read(project, current_user_id=actor.user_id)
 
     async def update_project(
         self,
         project_id: uuid.UUID,
         payload: ProjectUpdate,
     ) -> ProjectRead:
-        """Update Project fields, enforcing strict shrink validation and completion state.
+        """Update Project fields, enforcing RBAC, strict shrink validation, and completion state.
 
         Args:
             project_id: Target Project UUID.
@@ -124,17 +187,18 @@ class ProjectService:
 
         Returns:
             Updated ProjectRead DTO.
-
-        Raises:
-            NotFoundError: If the project does not exist.
-            TimelineViolationError: If new bounds exclude existing child items.
-
-        Side Effects:
-            Commits project changes and broadcasts a 'project:updated' SSE event.
         """
+        actor = self.authz.require_actor()
         project = await self.repo.get_project(project_id, with_children=True)
         if project is None:
             raise NotFoundError("Project", project_id)
+        membership = await self.authz.require_write(project_id)
+
+        if payload.is_archived is not None and membership.role == "agent":
+            raise ForbiddenError(
+                "Role 'agent' cannot archive or unarchive projects.",
+                code="INSUFFICIENT_ROLE",
+            )
 
         new_start = resolve_date_update(
             project.start_date, payload.start_date, payload.clear_start_date
@@ -169,24 +233,42 @@ class ProjectService:
 
         await self.session.commit()
         loaded = await self.repo.get_project(project.id, with_children=True)
-        await event_broadcaster.publish("project", "updated", str(project.id), str(project.id))
-        return to_project_read(loaded or project)
+        recipients = await self.member_repo.list_project_member_user_ids(project_id)
+        await event_broadcaster.publish(
+            "project",
+            "updated",
+            str(project.id),
+            str(project.id),
+            recipient_user_ids=recipients,
+        )
+        return to_project_read(loaded or project, current_user_id=actor.user_id)
 
     async def delete_project(self, project_id: uuid.UUID) -> None:
-        """Permanently delete a Project and all nested entities.
+        """Permanently delete a Project (owner-only; blocked over MCP).
 
         Args:
             project_id: Target Project UUID.
-
-        Raises:
-            NotFoundError: If the project does not exist.
-
-        Side Effects:
-            Deletes the project and broadcasts a 'project:deleted' SSE event.
         """
+        actor = self.authz.require_actor()
+        if actor.is_mcp:
+            raise ForbiddenError(
+                "Permanent project deletion is not permitted over MCP.",
+                code="MCP_DELETE_FORBIDDEN",
+            )
         project = await self.repo.get_project(project_id)
         if project is None:
             raise NotFoundError("Project", project_id)
+        await self.authz.require_owner(project_id)
+
+        recipients = await self.member_repo.list_project_member_user_ids(project_id)
         await self.session.delete(project)
         await self.session.commit()
-        await event_broadcaster.publish("project", "deleted", str(project_id), str(project_id))
+        for uid in recipients:
+            event_broadcaster.revoke_project_access(uid, str(project_id))
+        await event_broadcaster.publish(
+            "project",
+            "deleted",
+            str(project_id),
+            str(project_id),
+            recipient_user_ids=recipients,
+        )

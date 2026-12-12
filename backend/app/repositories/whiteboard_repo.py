@@ -89,6 +89,12 @@ class WhiteboardRepository:
                 selectinload(WhiteboardNode.columns)
                 .selectinload(KanbanColumn.work_items)
                 .selectinload(WorkItem.daily_logs),
+                selectinload(WhiteboardNode.columns)
+                .selectinload(KanbanColumn.work_items)
+                .selectinload(WorkItem.assignee),
+                selectinload(WhiteboardNode.columns)
+                .selectinload(KanbanColumn.work_items)
+                .selectinload(WorkItem.created_by),
                 selectinload(WhiteboardNode.work_items).selectinload(WorkItem.column),
             )
         else:

@@ -11,6 +11,89 @@ export type WorkItemPriority = "low" | "medium" | "high" | "urgent";
 export type RecurrenceStatus = "active" | "paused";
 export type CommentTargetType = "whiteboard_node" | "work_item" | "calendar_day";
 export type CommentAuthorType = "user" | "ai_agent";
+export type ActorType = "human" | "agent";
+export type ProjectRole = "owner" | "editor" | "viewer" | "agent";
+export type McpScope = "mcp:read" | "mcp:write";
+
+export interface UserSummary {
+  id: string;
+  username: string;
+  display_name: string;
+  email: string | null;
+  avatar_url: string | null;
+  actor_type: ActorType;
+  is_active: boolean;
+}
+
+export interface AuthStatus {
+  is_initialized: boolean;
+  allow_signup: boolean;
+  google_oauth_enabled: boolean;
+}
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  display_name: string;
+  email: string | null;
+  avatar_url: string | null;
+  actor_type: ActorType;
+  is_active: boolean;
+  is_admin: boolean;
+  has_password: boolean;
+  linked_providers: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuthSessionResponse {
+  user: AuthUser;
+  access_token: string;
+  token_type: string;
+}
+
+export interface AgentBot {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+  actor_type: ActorType;
+  is_active: boolean;
+  owner_user_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectMember {
+  id: string;
+  project_id: string;
+  user_id: string;
+  role: ProjectRole;
+  joined_at: string;
+  user: UserSummary;
+}
+
+export interface McpToken {
+  id: string;
+  user_id: string;
+  actor_user_id: string;
+  actor: UserSummary;
+  name: string;
+  token_prefix: string;
+  scopes: McpScope[];
+  project_ids: string[] | null;
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  is_active: boolean;
+}
+
+export interface McpTokenCreated extends McpToken {
+  raw_token: string;
+  mcp_endpoint: string;
+  client_config: Record<string, unknown>;
+}
 
 export interface MiniNodePreview {
   id: string;
@@ -47,6 +130,8 @@ export interface Project {
   completed_tasks: number;
   preview_nodes: MiniNodePreview[];
   preview_edges: MiniEdgePreview[];
+  current_user_role: ProjectRole | null;
+  member_count: number;
 }
 
 export interface WhiteboardNode {
@@ -145,6 +230,10 @@ export interface WorkItem {
   node_title?: string | null;
   column_name?: string | null;
   column_role?: string | null;
+  assignee_id: string | null;
+  created_by_id: string | null;
+  assignee: UserSummary | null;
+  created_by: UserSummary | null;
 }
 
 export interface KanbanColumn {
@@ -192,6 +281,8 @@ export interface Comment {
   target_id: string | null;
   target_date: string | null;
   author_type: CommentAuthorType;
+  author_id: string | null;
+  author: UserSummary | null;
   content: string;
   created_at: string;
   updated_at: string;

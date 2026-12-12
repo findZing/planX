@@ -38,6 +38,7 @@ def register_work_item_tools(mcp: FastMCP) -> None:
         due_date: Optional[str] = None,
         is_recurring_daily: bool = False,
         subtasks: Optional[List[str]] = None,
+        assignee_id: Optional[str] = None,
     ) -> dict[str, Any]:
         """Create a WorkItem in a Node's Kanban Plan (validates strict Node/Project date bounds).
 
@@ -52,6 +53,7 @@ def register_work_item_tools(mcp: FastMCP) -> None:
             due_date: Optional YYYY-MM-DD due date.
             is_recurring_daily: Whether the task repeats daily.
             subtasks: Optional list of initial checklist subtask titles.
+            assignee_id: Optional Project member User UUID to assign the task to.
 
         Returns:
             Created WorkItem object.
@@ -68,6 +70,7 @@ def register_work_item_tools(mcp: FastMCP) -> None:
                     start_date=parse_date(start_date, "start_date"),
                     due_date=parse_date(due_date, "due_date"),
                     is_recurring_daily=is_recurring_daily,
+                    assignee_id=parse_uuid(assignee_id, "assignee_id") if assignee_id else None,
                     subtasks=subtasks or [],
                 ),
             )
@@ -84,8 +87,10 @@ def register_work_item_tools(mcp: FastMCP) -> None:
         due_date: Optional[str] = None,
         is_recurring_daily: Optional[bool] = None,
         recurrence_status: Optional[RecurrenceStatus] = None,
+        assignee_id: Optional[str] = None,
+        clear_assignee: bool = False,
     ) -> dict[str, Any]:
-        """Update a WorkItem's content, schedule, or daily recurrence settings.
+        """Update a WorkItem's content, schedule, assignee, or daily recurrence settings.
 
         Args:
             work_item_id: Target WorkItem UUID.
@@ -97,6 +102,8 @@ def register_work_item_tools(mcp: FastMCP) -> None:
             due_date: Optional YYYY-MM-DD due date.
             is_recurring_daily: Optional daily recurrence flag.
             recurrence_status: Optional recurrence state ('active' or 'paused').
+            assignee_id: Optional Project member User UUID to assign the task to.
+            clear_assignee: Set true to unassign the task.
 
         Returns:
             Updated WorkItem object.
@@ -113,6 +120,8 @@ def register_work_item_tools(mcp: FastMCP) -> None:
                     due_date=parse_date(due_date, "due_date"),
                     is_recurring_daily=is_recurring_daily,
                     recurrence_status=recurrence_status,
+                    assignee_id=parse_uuid(assignee_id, "assignee_id") if assignee_id else None,
+                    clear_assignee=clear_assignee,
                 ),
             )
             return item.model_dump(mode="json")

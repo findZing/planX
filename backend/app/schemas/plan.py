@@ -8,6 +8,7 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
+from app.schemas.auth import UserSummaryRead
 from app.schemas.common import ColumnRole, ORMModel, RecurrenceStatus, WorkItemPriority
 from app.schemas.project import ProjectRead
 from app.schemas.whiteboard import WhiteboardNodeRead
@@ -59,6 +60,7 @@ class WorkItemCreate(BaseModel):
     start_date: Optional[date] = None
     due_date: Optional[date] = None
     is_recurring_daily: bool = False
+    assignee_id: Optional[uuid.UUID] = None
     subtasks: List[str] = Field(default_factory=list)
 
 
@@ -76,6 +78,8 @@ class WorkItemUpdate(BaseModel):
     clear_due_date: bool = False
     is_recurring_daily: Optional[bool] = None
     recurrence_status: Optional[RecurrenceStatus] = None
+    assignee_id: Optional[uuid.UUID] = None
+    clear_assignee: bool = False
 
 
 class WorkItemMove(BaseModel):
@@ -118,6 +122,10 @@ class WorkItemRead(ORMModel):
     node_title: Optional[str] = None
     column_name: Optional[str] = None
     column_role: Optional[str] = None
+    assignee_id: Optional[uuid.UUID] = None
+    created_by_id: Optional[uuid.UUID] = None
+    assignee: Optional[UserSummaryRead] = None
+    created_by: Optional[UserSummaryRead] = None
 
 
 class KanbanColumnCreate(BaseModel):

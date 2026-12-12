@@ -5,7 +5,16 @@ from __future__ import annotations
 import uuid
 from typing import Dict, List, Optional
 
-from app.models.entities import KanbanColumn, Project, WhiteboardNode, WorkItem
+from app.models.entities import (
+    Comment,
+    KanbanColumn,
+    Project,
+    User,
+    WhiteboardNode,
+    WorkItem,
+)
+from app.schemas.auth import AuthUserRead, UserSummaryRead
+from app.schemas.comment import CommentRead
 from app.schemas.plan import (
     KanbanColumnRead,
     SubtaskRead,
@@ -16,24 +25,109 @@ from app.schemas.project import MiniEdgePreview, MiniNodePreview, ProjectRead
 from app.schemas.whiteboard import WhiteboardNodeRead
 
 
-def to_project_read(project: Project, include_previews: bool = True) -> ProjectRead:
+def to_user_summary(user: Optional[User]) -> Optional[UserSummaryRead]:
+    """Convert an optional User ORM entity into a lightweight UserSummaryRead.
+
+    Args:
+        user: Optional SQLAlchemy User instance.
+
+    Returns:
+        Serialized UserSummaryRead or None.
+    """
+    if user is None:
+        return None
+    return UserSummaryRead(
+        id=user.id,
+        username=user.username,
+        display_name=user.display_name,
+        email=user.email,
+        avatar_url=user.avatar_url,
+        actor_type=user.actor_type,  # type: ignore[arg-type]
+        is_active=user.is_active,
+    )
+
+
+def to_auth_user_read(user: User) -> AuthUserRead:
+    """Convert a User ORM entity (with oauth_accounts loaded) into AuthUserRead.
+
+    Args:
+        user: SQLAlchemy User instance.
+
+    Returns:
+        Full authenticated profile DTO without leaking password_hash.
+    """
+    oauth_accounts = list(user.oauth_accounts) if "oauth_accounts" in user.__dict__ else []
+    linked = sorted({acc.provider for acc in oauth_accounts})
+    return AuthUserRead(
+        id=user.id,
+        username=user.username,
+        display_name=user.display_name,
+        email=user.email,
+        avatar_url=user.avatar_url,
+        actor_type=user.actor_type,  # type: ignore[arg-type]
+        is_active=user.is_active,
+        is_admin=user.is_admin,
+        has_password=bool(user.password_hash),
+        linked_providers=linked,
+        created_at=user.created_at,
+        updated_at=user.updated_at,
+    )
+
+
+def to_comment_read(comment: Comment) -> CommentRead:
+    """Convert a Comment ORM entity into CommentRead with optional author summary.
+
+    Args:
+        comment: SQLAlchemy Comment instance.
+
+    Returns:
+        Serialized CommentRead DTO.
+    """
+    author = comment.author if "author" in comment.__dict__ else None
+    return CommentRead(
+        id=comment.id,
+        project_id=comment.project_id,
+        target_type=comment.target_type,  # type: ignore[arg-type]
+        target_id=comment.target_id,
+        target_date=comment.target_date,
+        author_type=comment.author_type,  # type: ignore[arg-type]
+        author_id=comment.author_id,
+        author=to_user_summary(author),
+        content=comment.content,
+        created_at=comment.created_at,
+        updated_at=comment.updated_at,
+    )
+
+
+def to_project_read(
+    project: Project,
+    include_previews: bool = True,
+    current_user_id: Optional[uuid.UUID] = None,
+) -> ProjectRead:
     """Convert a Project ORM entity into an enriched ProjectRead schema.
 
     Args:
         project: SQLAlchemy Project instance (optionally with preloaded relations).
         include_previews: Whether to include mini-preview node/edge coordinates.
+        current_user_id: Optional acting User UUID to compute current_user_role.
 
     Returns:
-        Serialized ProjectRead DTO with aggregated node/task progress counts.
+        Serialized ProjectRead DTO with aggregated node/task progress and membership metadata.
     """
     nodes = list(project.nodes) if "nodes" in project.__dict__ else []
     edges = list(project.edges) if "edges" in project.__dict__ else []
     work_items = list(project.work_items) if "work_items" in project.__dict__ else []
+    members = list(project.members) if "members" in project.__dict__ else []
 
     completed_nodes = sum(1 for n in nodes if n.status == "completed")
     completed_tasks = sum(
         1 for w in work_items if w.column is not None and w.column.system_role == "done"
     )
+    current_role = None
+    if current_user_id is not None:
+        match = next((m for m in members if m.user_id == current_user_id), None)
+        if match is not None:
+            current_role = match.role
 
     preview_nodes = (
         [
@@ -83,6 +177,8 @@ def to_project_read(project: Project, include_previews: bool = True) -> ProjectR
         completed_tasks=completed_tasks,
         preview_nodes=preview_nodes,
         preview_edges=preview_edges,
+        current_user_role=current_role,  # type: ignore[arg-type]
+        member_count=len(members),
     )
 
 
@@ -132,7 +228,7 @@ def to_work_item_read(item: WorkItem, comment_count: int = 0) -> WorkItemRead:
         comment_count: Number of comments attached to this work item.
 
     Returns:
-        Serialized WorkItemRead DTO including subtasks, daily logs, and context labels.
+        Serialized WorkItemRead DTO including subtasks, daily logs, assignee, and context labels.
     """
     subtasks = [
         SubtaskRead.model_validate(s)
@@ -147,6 +243,8 @@ def to_work_item_read(item: WorkItem, comment_count: int = 0) -> WorkItemRead:
     column_role = (
         item.column.system_role if "column" in item.__dict__ and item.column else None
     )
+    assignee = item.assignee if "assignee" in item.__dict__ else None
+    created_by = item.created_by if "created_by" in item.__dict__ else None
 
     return WorkItemRead(
         id=item.id,
@@ -172,6 +270,10 @@ def to_work_item_read(item: WorkItem, comment_count: int = 0) -> WorkItemRead:
         node_title=node_title,
         column_name=column_name,
         column_role=column_role,
+        assignee_id=item.assignee_id,
+        created_by_id=item.created_by_id,
+        assignee=to_user_summary(assignee),
+        created_by=to_user_summary(created_by),
     )
 
 

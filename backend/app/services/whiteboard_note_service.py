@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_context import AuthContext
 from app.core.exceptions import NotFoundError
 from app.models.entities import WhiteboardNote
 from app.repositories.project_repo import ProjectRepository
@@ -15,19 +17,27 @@ from app.schemas.whiteboard import (
     WhiteboardNoteRead,
     WhiteboardNoteUpdate,
 )
+from app.services.authorization_service import AuthorizationService
 from app.services.events import event_broadcaster
 
 
 class WhiteboardNoteService:
     """Business logic for freeform Markdown + Image sticky notes on the Whiteboard."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize WhiteboardNoteService with an async database session.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize WhiteboardNoteService with an async database session and actor context.
 
         Args:
             session: Active AsyncSession for database transactions.
+            actor: Authenticated AuthContext enforcing project RBAC.
         """
         self.session = session
+        self.actor = actor
+        self.authz = AuthorizationService(session, actor)
         self.project_repo = ProjectRepository(session)
         self.whiteboard_repo = WhiteboardRepository(session)
 
@@ -54,6 +64,7 @@ class WhiteboardNoteService:
         project = await self.project_repo.get_project(project_id)
         if project is None:
             raise NotFoundError("Project", project_id)
+        await self.authz.require_write(project_id)
         note = WhiteboardNote(
             project_id=project_id,
             content=payload.content,
@@ -91,6 +102,7 @@ class WhiteboardNoteService:
         note = await self.whiteboard_repo.get_note(note_id)
         if note is None:
             raise NotFoundError("WhiteboardNote", note_id)
+        await self.authz.require_write(note.project_id)
         if payload.content is not None:
             note.content = payload.content
         if payload.color is not None:
@@ -124,6 +136,7 @@ class WhiteboardNoteService:
         note = await self.whiteboard_repo.get_note(note_id)
         if note is None:
             raise NotFoundError("WhiteboardNote", note_id)
+        await self.authz.require_write(note.project_id)
         project_id = note.project_id
         await self.session.delete(note)
         await self.session.commit()

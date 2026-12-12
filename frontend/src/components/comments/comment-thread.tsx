@@ -124,8 +124,17 @@ export function CommentThread({
                     )}
                   </span>
                   <span className="text-[11px] font-semibold text-zinc-900 dark:text-zinc-100">
-                    {comment.author_type === "ai_agent" ? "Agent · MCP" : "You"}
+                    {comment.author
+                      ? comment.author.display_name
+                      : comment.author_type === "ai_agent"
+                        ? "Agent · MCP"
+                        : "User"}
                   </span>
+                  {comment.author_type === "ai_agent" && (
+                    <span className="px-1.5 py-0.2 rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-[9px] font-bold uppercase tracking-wide">
+                      MCP
+                    </span>
+                  )}
                   <span className="text-[10px] text-zinc-400">
                     {new Date(comment.created_at).toLocaleString()}
                   </span>

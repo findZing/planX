@@ -7,16 +7,19 @@ import logging
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 import aiofiles
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_context import AuthContext
 from app.core.config import get_settings
 from app.core.exceptions import NotFoundError, ValidationError
 from app.models.entities import MediaAsset
 from app.repositories.media_repo import MediaRepository
 from app.repositories.project_repo import ProjectRepository
 from app.schemas.media import MediaAssetRead
+from app.services.authorization_service import AuthorizationService
 
 logger = logging.getLogger(__name__)
 
@@ -40,13 +43,20 @@ class ResolvedMediaFile:
 class MediaService:
     """Business logic for image uploads and file resolution."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize MediaService with an async database session.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize MediaService with an async database session and actor context.
 
         Args:
             session: Active AsyncSession for database transactions.
+            actor: Authenticated AuthContext enforcing project RBAC.
         """
         self.session = session
+        self.actor = actor
+        self.authz = AuthorizationService(session, actor)
         self.project_repo = ProjectRepository(session)
         self.media_repo = MediaRepository(session)
 
@@ -79,6 +89,7 @@ class MediaService:
         project = await self.project_repo.get_project(project_id)
         if project is None:
             raise NotFoundError("Project", project_id)
+        await self.authz.require_write(project_id)
 
         if content_type not in ALLOWED_IMAGE_TYPES:
             raise ValidationError(
@@ -150,6 +161,7 @@ class MediaService:
         asset = await self.media_repo.get_media_asset(asset_id)
         if asset is None:
             raise NotFoundError("MediaAsset", asset_id)
+        await self.authz.require_read(asset.project_id)
         return asset
 
     async def resolve_media_file(self, asset_id: uuid.UUID) -> ResolvedMediaFile:

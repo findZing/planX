@@ -6,16 +6,24 @@ import { queryKeys } from "@/lib/query-keys";
 import { getApiBaseUrl } from "@/services/api-client";
 
 /**
- * Subscribe to the backend SSE stream and invalidate TanStack Query caches on remote mutations.
+ * Subscribe to the user-scoped backend SSE stream and invalidate TanStack Query caches on mutations.
  *
+ * @param enabled Whether the user is authenticated and SSE should stay connected.
  * @returns Boolean indicating whether the SSE stream is currently connected.
  */
-export function useSseSync(): boolean {
+export function useSseSync(enabled = true): boolean {
   const queryClient = useQueryClient();
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    const source = new EventSource(`${getApiBaseUrl()}/api/v1/events/stream`);
+    if (!enabled) {
+      setConnected(false);
+      return;
+    }
+
+    const source = new EventSource(`${getApiBaseUrl()}/api/v1/events/stream`, {
+      withCredentials: true,
+    });
 
     source.onopen = () => setConnected(true);
     source.onerror = () => setConnected(false);
@@ -41,6 +49,9 @@ export function useSseSync(): boolean {
           queryClient.invalidateQueries({
             queryKey: queryKeys.commentsProject(payload.project_id),
           });
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.projectMembers(payload.project_id),
+          });
         }
         queryClient.invalidateQueries({ queryKey: queryKeys.nodePlans() });
       } catch (err) {
@@ -52,7 +63,7 @@ export function useSseSync(): boolean {
       source.close();
       setConnected(false);
     };
-  }, [queryClient]);
+  }, [enabled, queryClient]);
 
   return connected;
 }

@@ -20,6 +20,7 @@ export const mediaApi = {
       `${getApiBaseUrl()}/api/v1/projects/${projectId}/uploads/images`,
       {
         method: "POST",
+        credentials: "include",
         body: formData,
       }
     );

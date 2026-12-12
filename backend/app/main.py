@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint mounting REST API, SSE stream, and FastMCP Streamable HTTP."""
+"""FastAPI application entrypoint mounting REST API, user-scoped SSE, and authenticated FastMCP."""
 
 from __future__ import annotations
 
@@ -12,8 +12,11 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.core.exceptions import PlanXError
+from app.db.session import AsyncSessionLocal
+from app.mcp.auth_middleware import McpAuthMiddleware
 from app.mcp.server import mcp_server
 from app.routers.api import api_router
+from app.services.auth_service import AuthService
 
 settings = get_settings()
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO))
@@ -22,17 +25,23 @@ logger = logging.getLogger("planx")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Manage upload directory initialization and FastMCP session lifecycle."""
+    """Manage upload directory initialization, legacy owner seeding, and FastMCP lifecycle."""
     settings.upload_path.mkdir(parents=True, exist_ok=True)
+    try:
+        async with AsyncSessionLocal() as session:
+            await AuthService(session).ensure_legacy_owner_seeded()
+    except Exception:
+        logger.exception("Legacy owner bootstrap check failed on startup")
+
     async with mcp_server.session_manager.run():
-        logger.info("planX backend started with FastMCP mounted at /mcp")
+        logger.info("planX backend started with authenticated FastMCP mounted at /mcp")
         yield
 
 
 app = FastAPI(
     title="planX API",
-    version="1.0.0",
-    description="Minimalist monochrome project planning & execution backend with FastMCP.",
+    version="1.1.0",
+    description="Minimalist monochrome project planning & execution backend with per-user RBAC and FastMCP.",
     lifespan=lifespan,
 )
 
@@ -77,4 +86,4 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
 
 app.include_router(api_router)
-app.mount("/", mcp_server.streamable_http_app())
+app.mount("/", McpAuthMiddleware(mcp_server.streamable_http_app()))

@@ -2,8 +2,9 @@
 
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useUiStore } from "@/stores/ui-store";
+import { AuthProvider, useAuth } from "@/components/providers/auth-provider";
 import { useSseSync } from "@/hooks/use-sse-sync";
+import { useUiStore } from "@/stores/ui-store";
 
 const SseStatusContext = createContext<boolean>(false);
 
@@ -17,12 +18,13 @@ export function useSseStatus(): boolean {
 }
 
 function SseBridge({ children }: { children: React.ReactNode }) {
-  const connected = useSseSync();
+  const { isAuthenticated } = useAuth();
+  const connected = useSseSync(isAuthenticated);
   return <SseStatusContext.Provider value={connected}>{children}</SseStatusContext.Provider>;
 }
 
 /**
- * Root client providers for TanStack Query, Monochrome Light/Dark theme sync, and SSE live sync.
+ * Root client providers for TanStack Query, Auth session guard, Monochrome theme sync, and SSE live sync.
  *
  * @param props.children Application subtree.
  */
@@ -51,7 +53,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <SseBridge>{children}</SseBridge>
+      <AuthProvider>
+        <SseBridge>{children}</SseBridge>
+      </AuthProvider>
     </QueryClientProvider>
   );
 }

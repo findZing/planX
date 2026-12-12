@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_context import AuthContext
 from app.core.exceptions import NotFoundError, ValidationError
 from app.models.entities import WhiteboardEdge
 from app.repositories.whiteboard_repo import WhiteboardRepository
@@ -14,19 +16,27 @@ from app.schemas.whiteboard import (
     WhiteboardEdgeRead,
     WhiteboardEdgeUpdate,
 )
+from app.services.authorization_service import AuthorizationService
 from app.services.events import event_broadcaster
 
 
 class WhiteboardEdgeService:
     """Business logic for connecting and managing WhiteboardEdges."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize WhiteboardEdgeService with an async database session.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize WhiteboardEdgeService with an async database session and actor context.
 
         Args:
             session: Active AsyncSession for database transactions.
+            actor: Authenticated AuthContext enforcing project RBAC.
         """
         self.session = session
+        self.actor = actor
+        self.authz = AuthorizationService(session, actor)
         self.repo = WhiteboardRepository(session)
 
     async def create_edge(
@@ -50,6 +60,7 @@ class WhiteboardEdgeService:
         Side Effects:
             Commits a new edge row and broadcasts an 'edge:created' SSE event.
         """
+        await self.authz.require_write(project_id)
         if payload.source_node_id == payload.target_node_id:
             raise ValidationError("Cannot connect a node to itself.")
         source = await self.repo.get_node(payload.source_node_id)
@@ -96,6 +107,7 @@ class WhiteboardEdgeService:
         edge = await self.repo.get_edge(edge_id)
         if edge is None:
             raise NotFoundError("WhiteboardEdge", edge_id)
+        await self.authz.require_write(edge.project_id)
         if payload.label is not None:
             edge.label = payload.label
         if payload.line_style is not None:
@@ -121,6 +133,7 @@ class WhiteboardEdgeService:
         edge = await self.repo.get_edge(edge_id)
         if edge is None:
             raise NotFoundError("WhiteboardEdge", edge_id)
+        await self.authz.require_write(edge.project_id)
         project_id = edge.project_id
         await self.session.delete(edge)
         await self.session.commit()

@@ -40,7 +40,7 @@ JSONType = JSON().with_variant(JSONB(), "postgresql")
 
 
 class User(Base):
-    """Unified actor identity supporting both human users and AI Agents for Phase 2 collaboration."""
+    """Unified actor identity supporting both human users and AI Agents."""
 
     __tablename__ = "users"
 
@@ -52,10 +52,93 @@ class User(Base):
     avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     actor_type: Mapped[str] = mapped_column(String(32), nullable=False, default="human")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    owner_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
     )
+
+    oauth_accounts: Mapped[List[UserOAuthAccount]] = relationship(
+        "UserOAuthAccount", back_populates="user", cascade="all, delete-orphan"
+    )
+    sessions: Mapped[List[UserSession]] = relationship(
+        "UserSession", back_populates="user", cascade="all, delete-orphan"
+    )
+    owned_agents: Mapped[List[User]] = relationship(
+        "User",
+        cascade="all, delete-orphan",
+        foreign_keys=[owner_user_id],
+    )
+
+
+class UserOAuthAccount(Base):
+    """External OAuth/OIDC provider identity linked to a planX User (e.g. Google/Gmail)."""
+
+    __tablename__ = "user_oauth_accounts"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_user_id", name="uq_user_oauth_provider_account"),
+        UniqueConstraint("user_id", "provider", name="uq_user_oauth_user_provider"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    user: Mapped[User] = relationship("User", back_populates="oauth_accounts")
+
+
+class UserSession(Base):
+    """Persistent refresh-token session enabling rotation and immediate revocation."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    refresh_token_hash: Mapped[str] = mapped_column(
+        String(64), nullable=False, unique=True, index=True
+    )
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    user: Mapped[User] = relationship("User", back_populates="sessions")
+
+
+class McpToken(Base):
+    """Scoped Personal Access Token or Agent Bot API Key for authenticating /mcp requests."""
+
+    __tablename__ = "mcp_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    actor_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    scopes: Mapped[List[str]] = mapped_column(JSONType, nullable=False, default=lambda: ["mcp:read", "mcp:write"])
+    project_ids: Mapped[Optional[List[str]]] = mapped_column(JSONType, nullable=True)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    owner: Mapped[User] = relationship("User", foreign_keys=[user_id])
+    actor: Mapped[User] = relationship("User", foreign_keys=[actor_user_id])
 
 
 class ProjectMember(Base):
@@ -75,6 +158,9 @@ class ProjectMember(Base):
     )
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="owner")
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    project: Mapped[Project] = relationship("Project", back_populates="members")
+    user: Mapped[User] = relationship("User")
 
 
 class CommentMention(Base):
@@ -168,6 +254,9 @@ class Project(Base):
     )
     media_assets: Mapped[List[MediaAsset]] = relationship(
         "MediaAsset", back_populates="project", cascade="all, delete-orphan"
+    )
+    members: Mapped[List[ProjectMember]] = relationship(
+        "ProjectMember", back_populates="project", cascade="all, delete-orphan"
     )
 
 
@@ -335,6 +424,8 @@ class WorkItem(Base):
     project: Mapped[Project] = relationship("Project", back_populates="work_items")
     node: Mapped[WhiteboardNode] = relationship("WhiteboardNode", back_populates="work_items")
     column: Mapped[KanbanColumn] = relationship("KanbanColumn", back_populates="work_items")
+    assignee: Mapped[Optional[User]] = relationship("User", foreign_keys=[assignee_id])
+    created_by: Mapped[Optional[User]] = relationship("User", foreign_keys=[created_by_id])
     subtasks: Mapped[List[Subtask]] = relationship(
         "Subtask",
         back_populates="work_item",
@@ -414,6 +505,7 @@ class Comment(Base):
     )
 
     project: Mapped[Project] = relationship("Project", back_populates="comments")
+    author: Mapped[Optional[User]] = relationship("User", foreign_keys=[author_id])
 
 
 class MediaAsset(Base):

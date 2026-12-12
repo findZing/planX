@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from typing import List, Optional
+from typing import FrozenSet, List, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.entities import Project, WorkItem
+from app.models.entities import Project, ProjectMember, WorkItem
 
 
 class ProjectRepository:
@@ -30,8 +30,10 @@ class ProjectRepository:
         archived_only: bool = False,
         search: Optional[str] = None,
         sort_by: str = "last_opened",
+        user_id: Optional[uuid.UUID] = None,
+        allowed_project_ids: Optional[FrozenSet[uuid.UUID]] = None,
     ) -> List[Project]:
-        """Query projects with preloaded nodes, edges, and work_items for preview cards.
+        """Query projects scoped to a user's memberships with preloaded preview data.
 
         Args:
             include_archived: Include archived projects when listing all.
@@ -39,6 +41,8 @@ class ProjectRepository:
             archived_only: Return only archived projects.
             search: Optional case-insensitive substring filter on name.
             sort_by: Sort mode ('last_opened', 'updated', 'name').
+            user_id: Optional User UUID to restrict results to member projects.
+            allowed_project_ids: Optional additional allow-list from scoped MCP tokens.
 
         Returns:
             Ordered list of Project ORM objects.
@@ -46,8 +50,17 @@ class ProjectRepository:
         stmt = select(Project).options(
             selectinload(Project.nodes),
             selectinload(Project.edges),
+            selectinload(Project.members),
             selectinload(Project.work_items).selectinload(WorkItem.column),
         )
+        if user_id is not None:
+            stmt = stmt.join(
+                ProjectMember, ProjectMember.project_id == Project.id
+            ).where(ProjectMember.user_id == user_id)
+        if allowed_project_ids is not None:
+            if not allowed_project_ids:
+                return []
+            stmt = stmt.where(Project.id.in_(allowed_project_ids))
         if archived_only:
             stmt = stmt.where(Project.is_archived.is_(True))
         elif not include_archived:
@@ -88,6 +101,7 @@ class ProjectRepository:
                 selectinload(Project.nodes),
                 selectinload(Project.edges),
                 selectinload(Project.notes),
+                selectinload(Project.members),
                 selectinload(Project.work_items).selectinload(WorkItem.column),
             )
         result = await self.session.execute(stmt)

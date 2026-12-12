@@ -8,11 +8,13 @@ from typing import List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_context import AuthContext
 from app.models.entities import MediaAsset
 from app.repositories.planx_repo import PlanXRepository
 from app.schemas.calendar import CalendarRead
 from app.schemas.comment import CommentCreate, CommentRead, CommentUpdate
 from app.schemas.media import MediaAssetRead
+from app.schemas.member import ProjectMemberRead
 from app.schemas.plan import (
     DailyLogToggleRequest,
     KanbanColumnCreate,
@@ -51,6 +53,7 @@ from app.services.media_service import (
     MediaService,
     ResolvedMediaFile,
 )
+from app.services.member_service import MemberService
 from app.services.plan_service import PlanService
 from app.services.project_service import ProjectService
 from app.services.whiteboard_edge_service import WhiteboardEdgeService
@@ -65,25 +68,39 @@ __all__ = ["ALLOWED_IMAGE_TYPES", "DEFAULT_COLUMNS", "PlanXService"]
 class PlanXService:
     """Thin facade unifying all planX domain services over a shared AsyncSession."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize the facade and all underlying domain services.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize the facade and all underlying domain services with an actor context.
 
         Args:
             session: Active AsyncSession shared across all domain operations.
+            actor: Authenticated AuthContext enforcing RBAC across REST and MCP.
         """
         self.session = session
+        self.actor = actor
         self.repo = PlanXRepository(session)
-        self.projects = ProjectService(session)
-        self.whiteboard = WhiteboardService(session)
-        self.nodes = WhiteboardNodeService(session)
-        self.edges = WhiteboardEdgeService(session)
-        self.notes = WhiteboardNoteService(session)
-        self.plans = PlanService(session)
-        self.columns = ColumnService(session)
-        self.work_items = WorkItemService(session)
-        self.calendar = CalendarService(session)
-        self.comments = CommentService(session)
-        self.media = MediaService(session)
+        self.projects = ProjectService(session, actor)
+        self.whiteboard = WhiteboardService(session, actor)
+        self.nodes = WhiteboardNodeService(session, actor)
+        self.edges = WhiteboardEdgeService(session, actor)
+        self.notes = WhiteboardNoteService(session, actor)
+        self.plans = PlanService(session, actor)
+        self.columns = ColumnService(session, actor)
+        self.work_items = WorkItemService(session, actor)
+        self.calendar = CalendarService(session, actor)
+        self.comments = CommentService(session, actor)
+        self.media = MediaService(session, actor)
+
+    async def list_project_members(self, project_id: uuid.UUID) -> List[ProjectMemberRead]:
+        """List human and AI Agent members of a Project."""
+        if self.actor is None:
+            from app.core.exceptions import UnauthorizedError
+
+            raise UnauthorizedError("Authentication required.")
+        return await MemberService(self.session, self.actor).list_members(project_id)
 
     # Projects
     async def list_projects(

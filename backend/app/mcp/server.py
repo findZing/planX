@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.mcp.tools.calendar import register_calendar_tools
 from app.mcp.tools.comments import register_comment_tools
 from app.mcp.tools.daily_tasks import register_daily_task_tools
+from app.mcp.tools.identity import register_identity_tools
 from app.mcp.tools.plan_columns import register_plan_column_tools
 from app.mcp.tools.projects import register_project_tools
 from app.mcp.tools.whiteboard_edges import register_whiteboard_edge_tools
@@ -29,6 +30,7 @@ mcp_server = FastMCP(
     ),
 )
 
+register_identity_tools(mcp_server)
 register_project_tools(mcp_server)
 register_whiteboard_node_tools(mcp_server)
 register_whiteboard_edge_tools(mcp_server)

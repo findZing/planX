@@ -5,6 +5,21 @@
 import type { CommentTargetType } from "@/types/planx";
 
 export const queryKeys = {
+  /** Public auth capability status. */
+  authStatus: () => ["auth", "status"] as const,
+
+  /** Currently authenticated user profile. */
+  authMe: () => ["auth", "me"] as const,
+
+  /** Owned AI Agent Bots list. */
+  agentBots: () => ["agents"] as const,
+
+  /** Owned MCP Bearer tokens list. */
+  mcpTokens: () => ["mcp-tokens"] as const,
+
+  /** Project members list query. */
+  projectMembers: (projectId: string) => ["projects", projectId, "members"] as const,
+
   /** All projects list queries. */
   projects: () => ["projects"] as const,
 

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { MessageSquare, Trash2 } from "lucide-react";
 import { CommentThread } from "@/components/comments/comment-thread";
 import { WorkItemLabels } from "@/components/plan/work-item-labels";
@@ -15,6 +16,8 @@ import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { useSubtaskMutations } from "@/hooks/plan/use-subtask-mutations";
 import { useWorkItemMutations } from "@/hooks/plan/use-work-item-mutations";
 import { useT } from "@/hooks/use-t";
+import { queryKeys } from "@/lib/query-keys";
+import { apiClient } from "@/services/api-client";
 import type {
   KanbanColumn,
   Project,
@@ -73,6 +76,12 @@ export function WorkItemInspector({
     workItemId: item.id,
     onAdded: () => setErrorMsg(null),
     onError: setErrorMsg,
+  });
+
+  const { data: members = [] } = useQuery({
+    queryKey: queryKeys.projectMembers(project.id),
+    queryFn: () => apiClient.listProjectMembers(project.id),
+    enabled: Boolean(project.id),
   });
 
   return (
@@ -183,6 +192,31 @@ export function WorkItemInspector({
                 className="h-8 px-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-medium capitalize"
               />
             </div>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold text-zinc-500">
+              {t("assignee")}
+            </span>
+            <select
+              value={item.assignee_id || ""}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                updateWorkItem.mutate({
+                  workItemId: item.id,
+                  payload: nextId ? { assignee_id: nextId } : { clear_assignee: true },
+                });
+              }}
+              className="h-8 px-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-medium"
+            >
+              <option value="">{t("unassigned")}</option>
+              {members.map((m) => (
+                <option key={m.user_id} value={m.user_id}>
+                  {m.user.display_name} (@{m.user.username})
+                  {m.user.actor_type === "agent" ? " · Bot" : ""}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-2">

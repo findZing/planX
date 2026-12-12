@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
-from typing import List
+from typing import List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_context import AuthContext
 from app.core.exceptions import NotFoundError
 from app.repositories.comment_repo import CommentRepository
 from app.repositories.plan_repo import PlanRepository
@@ -19,6 +20,7 @@ from app.schemas.calendar import (
     CalendarRead,
 )
 from app.schemas.plan import WorkItemRead
+from app.services.authorization_service import AuthorizationService
 from app.services.recurrence import (
     build_daily_log_lookup,
     compute_daily_occurrence_dates,
@@ -30,13 +32,20 @@ from app.services.timeline import validate_date_order
 class CalendarService:
     """Business logic for building Project Calendar views over a date window."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize CalendarService with an async database session.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize CalendarService with an async database session and actor context.
 
         Args:
             session: Active AsyncSession for database transactions.
+            actor: Authenticated AuthContext enforcing project RBAC.
         """
         self.session = session
+        self.actor = actor
+        self.authz = AuthorizationService(session, actor)
         self.project_repo = ProjectRepository(session)
         self.whiteboard_repo = WhiteboardRepository(session)
         self.plan_repo = PlanRepository(session)
@@ -62,10 +71,12 @@ class CalendarService:
             NotFoundError: If the project does not exist.
             TimelineViolationError: If start_date > end_date.
         """
+        actor = self.authz.require_actor()
         validate_date_order(start_date, end_date, "Calendar query")
         project = await self.project_repo.get_project(project_id, with_children=True)
         if project is None:
             raise NotFoundError("Project", project_id)
+        await self.authz.require_read(project_id)
 
         nodes = await self.whiteboard_repo.get_whiteboard_nodes(project_id)
         nodes_by_id = {n.id: n for n in nodes}
@@ -116,7 +127,7 @@ class CalendarService:
                 scheduled.append(item_read)
 
         return CalendarRead(
-            project=to_project_read(project),
+            project=to_project_read(project, current_user_id=actor.user_id),
             nodes=[to_node_read(n, node_comment_counts.get(n.id, 0)) for n in nodes],
             scheduled_items=scheduled,
             daily_occurrences=daily_occurrences,

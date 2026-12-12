@@ -79,6 +79,8 @@ class PlanRepository:
                 selectinload(WorkItem.column),
                 selectinload(WorkItem.subtasks),
                 selectinload(WorkItem.daily_logs),
+                selectinload(WorkItem.assignee),
+                selectinload(WorkItem.created_by),
             )
         )
         result = await self.session.execute(stmt)
@@ -101,6 +103,8 @@ class PlanRepository:
                 selectinload(WorkItem.column),
                 selectinload(WorkItem.subtasks),
                 selectinload(WorkItem.daily_logs),
+                selectinload(WorkItem.assignee),
+                selectinload(WorkItem.created_by),
             )
             .order_by(WorkItem.position.asc(), WorkItem.created_at.asc())
         )

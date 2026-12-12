@@ -77,3 +77,37 @@ class ConflictError(PlanXError):
             status_code=409,
             details=details,
         )
+
+
+class UnauthorizedError(PlanXError):
+    """Raised when authentication credentials are missing, invalid, or expired."""
+
+    def __init__(
+        self,
+        message: str = "Authentication required.",
+        code: str = "UNAUTHORIZED",
+        details: Optional[dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            code=code,
+            status_code=401,
+            details=details,
+        )
+
+
+class ForbiddenError(PlanXError):
+    """Raised when an authenticated actor lacks permission for the requested action."""
+
+    def __init__(
+        self,
+        message: str = "You do not have permission to perform this action.",
+        code: str = "FORBIDDEN",
+        details: Optional[dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            code=code,
+            status_code=403,
+            details=details,
+        )

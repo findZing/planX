@@ -15,6 +15,9 @@ WorkItemPriority = Literal["low", "medium", "high", "urgent"]
 RecurrenceStatus = Literal["active", "paused"]
 CommentTargetType = Literal["whiteboard_node", "work_item", "calendar_day"]
 CommentAuthorType = Literal["user", "ai_agent"]
+ActorType = Literal["human", "agent"]
+ProjectRole = Literal["owner", "editor", "viewer", "agent"]
+McpScope = Literal["mcp:read", "mcp:write"]
 
 
 class ORMModel(BaseModel):

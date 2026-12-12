@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_context import AuthContext
 from app.core.exceptions import NotFoundError
 from app.models.entities import KanbanColumn, WhiteboardNode
 from app.repositories.comment_repo import CommentRepository
@@ -16,6 +18,7 @@ from app.schemas.whiteboard import (
     WhiteboardNodeRead,
     WhiteboardNodeUpdate,
 )
+from app.services.authorization_service import AuthorizationService
 from app.services.events import event_broadcaster
 from app.services.serializers import to_node_read
 from app.services.timeline import (
@@ -36,13 +39,20 @@ DEFAULT_COLUMNS = [
 class WhiteboardNodeService:
     """Business logic for creating, updating, and deleting WhiteboardNodes."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize WhiteboardNodeService with an async database session.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize WhiteboardNodeService with an async database session and actor context.
 
         Args:
             session: Active AsyncSession for database transactions.
+            actor: Authenticated AuthContext enforcing project RBAC.
         """
         self.session = session
+        self.actor = actor
+        self.authz = AuthorizationService(session, actor)
         self.project_repo = ProjectRepository(session)
         self.whiteboard_repo = WhiteboardRepository(session)
         self.comment_repo = CommentRepository(session)
@@ -71,6 +81,7 @@ class WhiteboardNodeService:
         project = await self.project_repo.get_project(project_id)
         if project is None:
             raise NotFoundError("Project", project_id)
+        await self.authz.require_write(project_id)
 
         validate_node_within_project(project, payload.start_date, payload.end_date)
 
@@ -137,6 +148,7 @@ class WhiteboardNodeService:
         node = await self.whiteboard_repo.get_node(node_id)
         if node is None:
             raise NotFoundError("WhiteboardNode", node_id)
+        await self.authz.require_write(node.project_id)
 
         new_start = resolve_date_update(
             node.start_date, payload.start_date, payload.clear_start_date
@@ -194,6 +206,7 @@ class WhiteboardNodeService:
         node = await self.whiteboard_repo.get_node(node_id)
         if node is None:
             raise NotFoundError("WhiteboardNode", node_id)
+        await self.authz.require_write(node.project_id)
         project_id = node.project_id
         for item in list(node.work_items):
             await self.session.delete(item)

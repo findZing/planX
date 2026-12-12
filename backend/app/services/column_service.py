@@ -7,6 +7,7 @@ from typing import List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_context import AuthContext
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models.entities import KanbanColumn, utc_now
 from app.repositories.plan_repo import PlanRepository
@@ -17,6 +18,7 @@ from app.schemas.plan import (
     KanbanColumnsReorder,
     KanbanColumnUpdate,
 )
+from app.services.authorization_service import AuthorizationService
 from app.services.events import event_broadcaster
 from app.services.plan_service import PlanService
 from app.services.serializers import to_column_read
@@ -25,16 +27,23 @@ from app.services.serializers import to_column_read
 class ColumnService:
     """Business logic for managing Kanban columns within a Node Plan."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        """Initialize ColumnService with an async database session.
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: Optional[AuthContext] = None,
+    ) -> None:
+        """Initialize ColumnService with an async database session and actor context.
 
         Args:
             session: Active AsyncSession for database transactions.
+            actor: Authenticated AuthContext enforcing project RBAC.
         """
         self.session = session
+        self.actor = actor
+        self.authz = AuthorizationService(session, actor)
         self.whiteboard_repo = WhiteboardRepository(session)
         self.plan_repo = PlanRepository(session)
-        self.plan_service = PlanService(session)
+        self.plan_service = PlanService(session, actor)
 
     async def create_column(
         self,
@@ -59,6 +68,7 @@ class ColumnService:
         node = await self.whiteboard_repo.get_node(node_id)
         if node is None:
             raise NotFoundError("WhiteboardNode", node_id)
+        await self.authz.require_write(node.project_id)
 
         columns = await self.plan_repo.get_node_columns(node_id)
         done_col = next((c for c in columns if c.system_role == "done"), None)
@@ -106,6 +116,7 @@ class ColumnService:
         col = await self.plan_repo.get_column(column_id)
         if col is None:
             raise NotFoundError("KanbanColumn", column_id)
+        await self.authz.require_write(col.node.project_id)
         col.name = payload.name.strip()
         await self.session.commit()
         await event_broadcaster.publish(
@@ -136,6 +147,7 @@ class ColumnService:
         node = await self.whiteboard_repo.get_node(node_id)
         if node is None:
             raise NotFoundError("WhiteboardNode", node_id)
+        await self.authz.require_write(node.project_id)
 
         columns = await self.plan_repo.get_node_columns(node_id)
         backlog_col = next((c for c in columns if c.system_role == "backlog"), None)
@@ -190,6 +202,7 @@ class ColumnService:
         col = await self.plan_repo.get_column(column_id)
         if col is None:
             raise NotFoundError("KanbanColumn", column_id)
+        await self.authz.require_write(col.node.project_id)
 
         if col.system_role in ("backlog", "done"):
             raise ConflictError(

@@ -7,6 +7,7 @@ import { PanelRightOpen } from "lucide-react";
 import { CalendarWorkspace } from "@/components/calendar/calendar-workspace";
 import { TopTabBar } from "@/components/layout/top-tab-bar";
 import { PlanWorkspace } from "@/components/plan/plan-workspace";
+import { ProjectMembersModal } from "@/components/project/project-members-modal";
 import {
   ProjectSidebar,
   type WorkspaceView,
@@ -30,6 +31,7 @@ function ProjectWorkspaceContent() {
 
   const [view, setView] = useState<WorkspaceView>(initialView);
   const [activeNodeId, setActiveNodeId] = useState<string | null>(initialNodeId);
+  const [membersOpen, setMembersOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const openProjectTab = useUiStore((s) => s.openProjectTab);
@@ -147,6 +149,7 @@ function ProjectWorkspaceContent() {
           onToggleProjectComplete={() =>
             toggleProjectCompleteMut.mutate(project.status !== "completed")
           }
+          onOpenMembers={() => setMembersOpen(true)}
         />
 
         {view === "whiteboard" && (
@@ -176,6 +179,12 @@ function ProjectWorkspaceContent() {
           </button>
         )}
       </div>
+
+      <ProjectMembersModal
+        project={project}
+        open={membersOpen}
+        onClose={() => setMembersOpen(false)}
+      />
     </div>
   );
 }

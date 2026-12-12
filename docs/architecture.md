@@ -153,7 +153,8 @@ erDiagram
    - Mọi truy cập vào sub-entity (`node_id`, `edge_id`, `note_id`, `column_id`, `work_item_id`, `subtask_id`, `comment_id`, `asset_id`) đều kiểm tra quyền trên `project_id` sở hữu để chống IDOR.
    - Hard-delete Project chỉ cho phép `owner` qua Web/REST, luôn bị chặn qua MCP.
 2. **Khung thời gian phân cấp nghiêm ngặt**: `Project [start_date, end_date]` ⊇ `WhiteboardNode [start_date, end_date]` ⊇ `WorkItem [start_date, due_date]`. Thu hẹp mốc thời gian cha khi con nằm ngoài khoảng đều bị từ chối (`TimelineViolationError`).
-3. **Đồng bộ trạng thái Node ↔ Kanban Plan**:
+3. **Đồng bộ trạng thái Node ↔ Task (Kanban Plan)**:
+   - Trên giao diện Project Workspace, tab Kanban của từng Node hiển thị dưới tên **Task** (`?view=task`, tương thích ngược `?view=plan`), trong khi REST endpoint `/api/v1/nodes/{node_id}/plan` và MCP tools (`get_node_plan`, `manage_plan_columns`, `set_node_plan_completion`) giữ nguyên để đảm bảo tương thích ngược.
    - Cột `Backlog` (đầu) và `Done` (cuối) bị khóa, không thể xóa.
    - `WhiteboardNode.status`: `completed` khi `is_plan_completed = true`; `in_progress` khi có ≥ 1 `WorkItem` rời khỏi `Backlog`; ngược lại `not_started`.
 4. **Daily Recurring WorkItem**: sinh bản ghi hiển thị theo ngày trên Calendar cho đến khi Project chuyển `completed` hoặc task chuyển `recurrence_status = 'paused'` (giữ nguyên toàn bộ lịch sử `work_item_daily_logs`).

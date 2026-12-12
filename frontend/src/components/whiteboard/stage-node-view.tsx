@@ -104,7 +104,7 @@ export const StageNodeView = React.memo(function StageNodeView({
           }}
           className="text-zinc-900 dark:text-zinc-100 font-semibold flex items-center gap-0.5 hover:underline shrink-0"
         >
-          <span>Plan</span>
+          <span>Task</span>
           <ArrowRight className="w-2.5 h-2.5" />
         </button>
       </div>

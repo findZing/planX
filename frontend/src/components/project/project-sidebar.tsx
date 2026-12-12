@@ -14,7 +14,7 @@ import { useT } from "@/hooks/use-t";
 import { formatDateRange } from "@/lib/date-utils";
 import type { Project } from "@/types/planx";
 
-export type WorkspaceView = "whiteboard" | "plan" | "calendar";
+export type WorkspaceView = "whiteboard" | "task" | "calendar";
 
 interface ProjectSidebarProps {
   project: Project;
@@ -64,7 +64,7 @@ export function ProjectSidebar({
 
   const navItems: { id: WorkspaceView; label: string; icon: typeof GitBranch }[] = [
     { id: "whiteboard", label: t("whiteboard"), icon: GitBranch },
-    { id: "plan", label: t("plan"), icon: Kanban },
+    { id: "task", label: t("plan"), icon: Kanban },
     { id: "calendar", label: t("calendar"), icon: CalendarIcon },
   ];
 

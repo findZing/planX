@@ -20,13 +20,26 @@ import { queryKeys } from "@/lib/query-keys";
 import { apiClient } from "@/services/api-client";
 import { useUiStore } from "@/stores/ui-store";
 
+/**
+ * Normalize the URL `view` query parameter into a valid WorkspaceView,
+ * mapping legacy `?view=plan` bookmarks cleanly to `"task"`.
+ *
+ * @param raw Raw `view` query param value.
+ * @returns Normalized WorkspaceView identifier.
+ */
+function resolveWorkspaceView(raw: string | null): WorkspaceView {
+  if (raw === "task" || raw === "plan") return "task";
+  if (raw === "calendar") return "calendar";
+  return "whiteboard";
+}
+
 function ProjectWorkspaceContent() {
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const router = useRouter();
 
   const projectId = params.id;
-  const initialView = (searchParams.get("view") as WorkspaceView) || "whiteboard";
+  const initialView = resolveWorkspaceView(searchParams.get("view"));
   const initialNodeId = searchParams.get("node");
 
   const [view, setView] = useState<WorkspaceView>(initialView);
@@ -75,7 +88,7 @@ function ProjectWorkspaceContent() {
       setActionError(null);
       invalidateProject();
       setActiveNodeId(created.id);
-      setView("plan");
+      setView("task");
     },
     onError: (err) => setActionError(getErrorMessage(err, "Failed to create initial node")),
   });
@@ -92,7 +105,7 @@ function ProjectWorkspaceContent() {
   );
 
   const handleOpenPlan = useCallback(
-    (nodeId: string) => switchView("plan", nodeId),
+    (nodeId: string) => switchView("task", nodeId),
     [switchView]
   );
 
@@ -155,7 +168,7 @@ function ProjectWorkspaceContent() {
         {view === "whiteboard" && (
           <WhiteboardWorkspace data={whiteboard} onOpenPlan={handleOpenPlan} />
         )}
-        {view === "plan" && (
+        {view === "task" && (
           <PlanWorkspace
             projectId={projectId}
             nodes={nodes}

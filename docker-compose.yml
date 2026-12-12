@@ -2,20 +2,14 @@ services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
-    env_file:
-      - .env
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
-    ports:
-      - "${POSTGRES_PORT:?POSTGRES_PORT is required}:5432"
+      POSTGRES_USER: ${SERVICE_USER_POSTGRES:-planx}
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES:?SERVICE_PASSWORD_POSTGRES is required}
+      POSTGRES_DB: ${POSTGRES_DB:-planx}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    networks:
-      - planx_network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:?POSTGRES_USER is required} -d ${POSTGRES_DB:?POSTGRES_DB is required}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -25,50 +19,66 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       args:
-        BACKEND_PORT: ${BACKEND_PORT:?BACKEND_PORT is required}
-        UPLOAD_DIR: ${UPLOAD_DIR:?UPLOAD_DIR is required}
+        BACKEND_PORT: ${BACKEND_PORT:-8000}
+        UPLOAD_DIR: ${UPLOAD_DIR:-/data/uploads}
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
-    env_file:
-      - .env
+    expose:
+      - "${BACKEND_PORT:-8000}"
     environment:
-      BACKEND_PORT: ${BACKEND_PORT:?BACKEND_PORT is required}
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
-      UPLOAD_DIR: ${UPLOAD_DIR:?UPLOAD_DIR is required}
-      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:?MAX_UPLOAD_SIZE_MB is required}
-      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
-    ports:
-      - "${BACKEND_PORT:?BACKEND_PORT is required}:${BACKEND_PORT:?BACKEND_PORT is required}"
+      SERVICE_URL_BACKEND_8000: ${SERVICE_URL_BACKEND_8000:-}
+      BACKEND_PORT: ${BACKEND_PORT:-8001}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${SERVICE_USER_POSTGRES:-planx}:${SERVICE_PASSWORD_POSTGRES}@db:5432/${POSTGRES_DB:-planx}}
+      UPLOAD_DIR: ${UPLOAD_DIR:-/data/uploads}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
+      CORS_ORIGINS: ${CORS_ORIGINS:-${SERVICE_URL_FRONTEND_3000:-http://localhost:3000}}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
-      - planx_uploads:${UPLOAD_DIR:?UPLOAD_DIR is required}
-    networks:
-      - planx_network
+      - planx_uploads:${UPLOAD_DIR:-/data/uploads}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"BACKEND_PORT\", \"8000\")}/api/v1/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        FRONTEND_PORT: ${FRONTEND_PORT:?FRONTEND_PORT is required}
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}
+        FRONTEND_PORT: ${FRONTEND_PORT:-3000}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-${SERVICE_URL_BACKEND_8000:-http://localhost:8000}}
     restart: unless-stopped
     depends_on:
-      - backend
-    env_file:
-      - .env
+      backend:
+        condition: service_healthy
+    expose:
+      - "${FRONTEND_PORT:-3000}"
     environment:
-      PORT: ${FRONTEND_PORT:?FRONTEND_PORT is required}
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}
-    ports:
-      - "${FRONTEND_PORT:?FRONTEND_PORT is required}:${FRONTEND_PORT:?FRONTEND_PORT is required}"
-    networks:
-      - planx_network
-
-networks:
-  planx_network:
-    driver: bridge
+      SERVICE_URL_FRONTEND_3000: ${SERVICE_URL_FRONTEND_3000:-}
+      PORT: ${FRONTEND_PORT:-3000}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-${SERVICE_URL_BACKEND_8000:-http://localhost:8000}}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:' + (process.env.PORT || 3000)).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
 volumes:
   postgres_data:

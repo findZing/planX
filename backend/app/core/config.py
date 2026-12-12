@@ -15,6 +15,7 @@ class Settings(BaseSettings):
         upload_dir: Filesystem directory for uploaded markdown images.
         max_upload_size_mb: Maximum allowed image upload size in megabytes.
         cors_origins: Comma-separated list of allowed frontend origins.
+        mcp_allowed_hosts: Comma-separated list of allowed Host headers for FastMCP.
         log_level: Application log verbosity level.
     """
 
@@ -22,6 +23,7 @@ class Settings(BaseSettings):
     upload_dir: str
     max_upload_size_mb: int
     cors_origins: str
+    mcp_allowed_hosts: str
     log_level: str
 
     model_config = SettingsConfigDict(
@@ -38,6 +40,15 @@ class Settings(BaseSettings):
             List of allowed origin URLs.
         """
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def mcp_allowed_host_list(self) -> List[str]:
+        """Parse comma-separated allowed Host headers for FastMCP DNS rebinding protection.
+
+        Returns:
+            List of allowed Host header patterns (e.g. 'api-planx.go2future.site', 'localhost:*').
+        """
+        return [host.strip() for host in self.mcp_allowed_hosts.split(",") if host.strip()]
 
     @property
     def upload_path(self) -> Path:

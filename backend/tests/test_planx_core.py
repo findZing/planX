@@ -37,6 +37,7 @@ async def db_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncGe
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.setenv("MAX_UPLOAD_SIZE_MB", "10")
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000")
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "localhost:*,127.0.0.1:*")
     monkeypatch.setenv("LOG_LEVEL", "INFO")
     get_settings.cache_clear()
 

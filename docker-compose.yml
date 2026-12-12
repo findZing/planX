@@ -39,6 +39,7 @@ services:
       UPLOAD_DIR: ${UPLOAD_DIR:?UPLOAD_DIR is required}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:?MAX_UPLOAD_SIZE_MB is required}
       CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:?MCP_ALLOWED_HOSTS is required}
       LOG_LEVEL: ${LOG_LEVEL:?LOG_LEVEL is required}
     ports:
       - "${BACKEND_PORT:?BACKEND_PORT is required}:${BACKEND_PORT:?BACKEND_PORT is required}"
